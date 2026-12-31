@@ -54,6 +54,13 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await db.query('CREATE TABLE "Link"(id text)');
   await db.query(readFileSync(new URL("./runtime-privileges.sql",import.meta.url),"utf8"));
   await db.query(readFileSync(new URL("./share-all.sql",import.meta.url),"utf8"));
+  await db.query(`INSERT INTO investor.grants(room,email,downloads,expires,ticket,sent,revoked) VALUES ('a','early@example.org',false,now()+interval '1 day','early',now(),now());
+    INSERT INTO investor.nda_versions(team_id,revision,terms,digest,publisher) VALUES('x',1,'Earlier terms',repeat('a',64),'fixture');
+    INSERT INTO investor.nda_acceptances(grant_id,version_id,verification,email,signer,organization) SELECT g.id,v.id,g.verification,g.email,'Early','' FROM investor.grants g,investor.nda_versions v`);
+  const earlier = async () => (await db.query("SELECT md5(string_agg(a::text,'')) h,count(*)::int n FROM investor.nda_acceptances a")).rows[0];
+  const receipts = await earlier();
+  await db.query(readFileSync(new URL("./deal-nda.sql",import.meta.url),"utf8"));
+  assert.deepEqual(await earlier(), receipts);
   await db.query("set role irg_portal");
   async function seed(sql,params){
     await db.query("RESET ROLE");
@@ -67,6 +74,7 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
     gateway = false,
     operator = "kavin@irgdata.com",
     signedIn = true,
+    current = "",
     mailCount = 0,
     failMail = false;
   const key = "synthetic-gateway";
@@ -79,6 +87,22 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
     PORTAL_PASS: "test",
     FILES: { get: async () => ({ body: "bytes" }) },
   };
+  const stored = new Map();
+  let sealing = null, sealed = 0;
+  env.VAULT = {
+    put: async (key, data, options) => { assert.equal(await hash(data), options.sha256); stored.set(key, data); },
+    get: async (key) => stored.has(key) ? { body: stored.get(key) } : null,
+  };
+  env.REPLICA = { fetch: async () => new Response(null, { status: 204 }) };
+  env.SIGN = { fetch: async (url, { body } = {}) => {
+    if (!body) return new Response(null, { status: 204 });
+    if (sealing) { const status = await sealing(); if (status) return new Response(null, { status }); }
+    const data = JSON.parse(body), pdf = Buffer.from("%PDF " + ++sealed + data.terms);
+    assert.doesNotMatch(data.terms, /\{\{/);
+    assert.equal(data.irg.image, png);
+    return Response.json({ document: "doc" + sealed, digest: await hash(pdf), pdf: pdf.toString("base64"), certificate: Buffer.from("cert" + sealed).toString("base64") });
+  } };
+  const png = "data:image/png;base64," + Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452000002800000" + "00b4", "hex"), Buffer.alloc(40, 1)]).toString("base64");
   const origin = "https://example.org";
   const created = [];
   const room = {
@@ -138,7 +162,7 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
     admin = false,
     get = false,
   ) {
-    const args = { action, ...data };
+    const args = { action, ...(admin ? {} : { room: current }), ...data };
     const req = new Request(
       origin +
         (admin ? "/access" : "/investor") +
@@ -296,20 +320,34 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await call("list", {}, 403);
   const agree = async () => {
     const a = await call("agreement");
-    assert.ok(a.version && !a.accepted);
+    assert.ok(a.version && !a.signed);
     const payload = {
-      version: a.version,
-      digest: a.digest,
-      verification: a.verification,
-      signer: "Demo Investor",
-      organization: "Demo",
-      agree: true,
+      version: a.version, digest: a.digest, date: a.date, viewed: a.viewed,
+      signer: "Demo Investor", title: "Partner", organization: "Demo", address: "1 Test Street",
+      agree: true, signature: png,
     };
-    await call("acceptNda", { ...payload, agree: false }, 400);
-    await call("acceptNda", { ...payload, verification: "old" }, 409);
-    await call("acceptNda", { ...payload, version: "other" }, 409);
-    await call("acceptNda", payload);
-    await call("acceptNda", payload, 409);
+    await call("sign", { ...payload, agree: false }, 400);
+    await call("sign", { ...payload, signer: " " }, 400);
+    await call("sign", { ...payload, signer: "\u5f20\u4f1f" }, 400);
+    await call("sign", { ...payload, title: "" }, 400);
+    await call("sign", { ...payload, signature: "data:image/png;base64,AAAA" }, 400);
+    await call("sign", { ...payload, version: "other" }, 409);
+    await call("sign", { ...payload, digest: "other" }, 409);
+    await call("sign", { ...payload, date: "January 1, 2020" }, 409);
+    sealing = () => 500;
+    await call("sign", payload, 503);
+    await call("list", {}, 428);
+    sealing = null;
+    await call("sign", payload);
+    const count = sealed;
+    await call("sign", payload);
+    assert.equal(sealed, count);
+    return payload;
+  };
+  const signIn = async (who) => {
+    await seed("UPDATE investor.signins SET challenged=now()-interval '2 minutes'");
+    await call("code", who);
+    await call("verify", { ...who, code: mail.match(/\d{8}/)[0] });
   };
   for (const [room, doc, downloads] of [
     ["a", "d", false],
@@ -334,59 +372,87 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
       ),
     );
     const ticket = mail.split("#")[1].slice(0, 64);
+    current = room;
     if (gateway) {
       gateway = false;
-      await call("code", { ticket }, 429);
+      await call("code", { ticket }, 403);
       gateway = true;
     }
-    await call("code", { ticket, email: "other@example.net" });
+    await call("code", { ticket: "f".repeat(64) }, 403);
+    // Unknown mailboxes get the same answer, and no mail.
+    let count = mailCount;
+    await call("code", { email: "stranger@example.net" }, gateway ? 200 : 403);
+    await call("code", { email: "not an email" }, 400);
+    assert.equal(mailCount, count);
+    await call("code", { email: " " + email.toUpperCase() });
+    assert.equal(mailCount, ++count);
+    await call("code", { email });
+    assert.equal(mailCount, count);
     const code = mail.match(/\d{8}/)[0];
-    await call("code", { ticket }, 429);
     await call(
       "verify",
-      { ticket, code: code === "11111111" ? "22222222" : "11111111" },
+      { email, code: code === "11111111" ? "22222222" : "11111111" },
       403,
     );
+    await call("verify", { email: "stranger@example.net", code }, 403);
     if (gateway) {
       gateway = false;
       await call("verify", { ticket, code }, 403);
       gateway = true;
     }
     await call("verify", { ticket, code });
+    // Signed in without any NDA: the list of rooms, and nothing from inside one.
+    const lobby = (await call("rooms")).rooms;
+    assert.deepEqual(lobby.map((r) => [r.id, r.signed]), [[room, false]]);
+    assert.equal(JSON.stringify(lobby).includes(doc === "d" ? "One" : "Two"), false);
     await call("list", {}, 428);
     await call("view", { doc }, 428);
-    for (const action of ["download", "page", "stream"])
+    for (const action of ["download", "page", "stream", "nda"])
       await call(action, { doc, event: 1, page: 1 }, 428, false, true);
     await call("ping", { doc, event: 1, page: 1 }, 428);
+    for (const other of [room === "a" ? "b" : "a", "x", "", "missing"])
+      for (const action of ["list", "agreement", "sign", "view"]) await call(action, { room: other, doc }, 403);
     if (room === "a") {
       assert.equal((await call("agreement")).terms, null);
       const pub = {
         room,
         previous: 0,
         confirmed: true,
-        terms: "Sample terms for testing.",
+        terms: "Sample terms for {{recipient}} at {{address}} on {{deal}}.",
+        signatory: "Pat Example",
+        signatoryTitle: "Manager",
+        signatoryImage: png,
       };
       await admin("publishNda", { ...pub, confirmed: false }, 403);
+      await admin("publishNda", { ...pub, terms: "No deal named {{recipient}}" }, 400);
+      await admin("publishNda", { ...pub, terms: pub.terms + "{{other}}" }, 400);
+      await admin("publishNda", { ...pub, signatory: "" }, 400);
       await admin("publishNda", pub);
       await admin("publishNda", pub, 409);
-      await agree();
-      const audit = (await admin("report", { room })).signatures[0];
-      const receipt = {
-        room,
-        version: audit.version_id,
-        verification: audit.verification,
-        grant: audit.grant_id,
-      };
-      assert.equal((await admin("ndaReceipt", receipt)).email, email);
-      await admin("ndaReceipt", { ...receipt, room: "b" }, 404);
-      await admin("publishNda", {
-        ...pub,
-        previous: 1,
-        terms: "Revised test agreement.",
-      });
+      await admin("publishNda", { ...pub, previous: 1, signatoryImage: undefined }, 409);
+      await admin("publishNda", { ...pub, previous: 1, signatoryImage: "data:image/svg+xml;base64,AAAA" }, 400);
+      // The image goes on the PDF only. Investors never receive it by itself.
+      assert.equal(JSON.stringify(await call("agreement")).includes("image/png"), false);
+      const payload = await agree();
+      const audit = (await admin("report", { room })).signed[0];
+      assert.equal(audit.email, email);
+      assert.match(await call("signedNda", { room, id: audit.id }, 200, true, true), /Sample terms for Demo at 1 Test Street on A\./);
+      assert.match(await call("signedNda", { room, id: audit.id, part: "certificate" }, 200, true, true), /^cert/);
+      await call("signedNda", { room: "b", id: audit.id }, 404, true, true);
+      assert.match(await call("nda", {}, 200, false, true), /Sample terms for Demo/);
+      await call("list");
+      // A new version published while someone is signing the old one must not let them in.
+      const next = (terms, previous) => admin("publishNda", { ...pub, signatoryImage: undefined, previous, terms: pub.terms + terms });
+      await next(" Revised.", 1);
+      await call("list", {}, 428);
+      const now = await call("agreement");
+      sealing = async () => { await next(" Revised again.", 2); };
+      await call("sign", { ...payload, version: now.version, digest: now.digest }, 409);
+      sealing = null;
       await call("list", {}, 428);
     }
     await agree();
+    assert.equal((await call("rooms")).rooms[0].signed, true);
 
     if (gateway) {
       gateway = false;
@@ -442,21 +508,14 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
     assert.equal(p.views, 1);
     assert.equal(p.downloads_count, Number(downloads));
     assert.equal(p.seconds, 10);
-    const accepted = await call("agreement");
-    assert.ok(accepted.accepted);
+    assert.ok((await call("agreement")).signed);
+    const old = cookie;
     await call("logout");
+    cookie = old;
     await call("list", {}, 403);
-    await db.query(
-      "update investor.grants set challenged=now()-interval '2 minutes'",
-    );
-    await call("code", { ticket });
-    await call("verify", { ticket, code: mail.match(/\d{8}/)[0] });
-    await call("list", {}, 428);
-    assert.notEqual(
-      (await call("agreement")).verification,
-      accepted.verification,
-    );
-    await agree();
+    await call("rooms", {}, 403);
+    // Signed once per deal: a new sign-in goes straight to the documents.
+    await signIn({ email });
     await call("list");
 
     await admin("revoke", { room: "x", id: p.id }, 403);
@@ -467,10 +526,15 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
     else await admin("revoke", { room, id: p.id });
     await call("list", {}, 403);
     await call("page", { doc, event, page: 1 }, 403, false, true);
-    await call("code", { ticket }, 429);
+    assert.deepEqual((await call("rooms")).rooms, []);
+    const silent = mailCount;
+    await seed("UPDATE investor.signins SET challenged=now()-interval '2 minutes'");
+    await call("code", { ticket });
+    assert.equal(mailCount, silent);
   }
   gateway = true;
   email = externalEmail;
+  current = "a";
   const params = { room: "a", email, expires, downloads: true,pdfs:["d@"+(await db.query("SELECT revision FROM investor.previews WHERE room='a'")).rows[0].revision] };
   const age = () =>
     seed("update investor.grants set created=now()-interval '3 minutes'");
@@ -481,12 +545,9 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   failMail = true;
   await admin("invite", params, 502);
   failMail = false;
-  await call("code", { ticket: old });
-  const code = mail.match(/\d{8}/)[0];
   // A failed send must not delay the next attempt.
   await admin("invite", { ...params, downloads: false });
   await admin("invite", params, 429);
-  await call("verify", { ticket: old, code }, 403);
   assert.equal(
     (await admin("report", { room: "a" })).people.filter((p) => !p.revoked)
       .length,
@@ -503,8 +564,9 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
     }),
     get: async (key, options) => ({ body: bytes, size: 4 }),
   };
-  env.VAULT=bucket;
-  env.REPLICA={fetch:req=>replica.fetch(req,{PRIMARY:bucket,RECOVERY:{head:bucket.head}})};
+  env.VAULT={...bucket,put:env.VAULT.put};
+  const signedCopies = env.REPLICA;
+  env.REPLICA={fetch:async req=>(await req.clone().json()).size===4?replica.fetch(req,{PRIMARY:bucket,RECOVERY:{head:bucket.head}}):signedCopies.fetch(req)};
   const ingestTest = async (data, expected = 200) => {
     const body = JSON.stringify(data);
     const res = await ingest(
@@ -564,12 +626,9 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await admin("invite", { ...params, folders: ["GT1", "Video"], imports:[video], downloads: false },409);
   await admin("invite", { ...params, folders: ["GT1", "Video"], imports:chosenIds, downloads: false });
   const next = mail.split("#")[1].slice(0, 64);
-  await call("code", { ticket: next });
-  await call("verify", { ticket: next, code: mail.match(/\d{8}/)[0] });
-  await call("view", { doc }, 428);
-  await agree();
+  await signIn({ ticket: next });
   console.log(
-    "PASS mandatory NDA, receipt isolation, reacceptance and protected content",
+    "PASS email sign-in, room list, one signed NDA per deal, signature isolation and protected content",
   );
 
   assert.deepEqual(
@@ -607,9 +666,7 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await age();
   await admin("invite", { ...params, folders: ["Video"],imports:[video] });
   const ticket = mail.split("#")[1].slice(0, 64);
-  await call("code", { ticket });
-  await call("verify", { ticket, code: mail.match(/\d{8}/)[0] });
-  await agree();
+  await signIn({ ticket });
   await stream(played.event, 403);
   const replay = await call("view", { doc: video });
   await stream(replay.event, 200);
@@ -625,10 +682,7 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await admin("invite", { ...params, all: true }, 400);
   await admin("invite", { room: "a", email, expires, downloads: false, all: true });
   const whole = mail.split("#")[1].slice(0, 64);
-  await call("code", { ticket: whole });
-  await call("verify", { ticket: whole, code: mail.match(/\d{8}/)[0] });
-  await call("list", {}, 428);
-  await agree();
+  await signIn({ ticket: whole });
   assert.deepEqual(await listed(), ["d", ...assets.map((a) => a.id)].sort());
   await call("view", { doc: "e" }, 403);
   assert.equal((await admin("review", { room: "a", docs: [assets[1].id, assets[2].id], approved: false })).changed, 2);
@@ -648,6 +702,32 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await call("view", { doc: "d" });
   assert.equal((await admin("report", { room: "a" })).people.find((p) => !p.revoked).all_files, true);
   console.log("PASS bulk share and private, whole-room invitations, specific-file invitations stay fixed");
+  // A second deal for the same mailbox needs its own signature, and signing it opens nothing else.
+  await admin("invite", { room: "b", email, expires, downloads: false, all: true });
+  assert.deepEqual((await call("rooms")).rooms.map((r) => [r.id, r.signed]).sort(), [["a", true], ["b", false]]);
+  current = "b";
+  await call("list", {}, 428);
+  await call("view", { doc: "e" }, 428);
+  await call("nda", {}, 428, false, true);
+  await agree();
+  assert.deepEqual((await call("list")).files.map((f) => f.id), ["e"]);
+  await call("view", { doc: "d" }, 403);
+  current = "a";
+  await call("list");
+  // The application cannot rewrite or remove evidence.
+  for (const sql of ["UPDATE investor.nda_signatures SET signer='x'", "DELETE FROM investor.nda_signatures", "DELETE FROM investor.nda_acceptances"]) {
+    await db.query("SAVEPOINT s");
+    await assert.rejects(db.query(sql), /permission denied/);
+    await db.query("ROLLBACK TO s");
+  }
+  assert.deepEqual(await earlier(), receipts);
+  // Five wrong codes end that code, even for the right mailbox.
+  await seed("UPDATE investor.signins SET challenged=now()-interval '2 minutes'");
+  await call("code", { email });
+  const right = mail.match(/\d{8}/)[0];
+  for (let n = 0; n < 5; n++) await call("verify", { email, code: right === "00000000" ? "00000001" : "00000000" }, 403);
+  await call("verify", { email, code: right }, 403);
+  console.log("PASS separate signature for each deal, permanent evidence, earlier acceptances untouched, code attempts limited");
   const grant = (await admin("report", {room:"a"})).people.find(p=>!p.revoked);
   await seed(`INSERT INTO investor.events(grant_id,kind,at,title)
     SELECT $1,'View',now()-interval '4 days','History '||n FROM generate_series(1,503) n`, [grant.id]);

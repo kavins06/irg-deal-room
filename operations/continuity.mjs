@@ -5,10 +5,10 @@ import portal from "./stage-worker.mjs";
 export { Dealroom } from "./stage-worker.mjs";
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
     if (pathname === "/investor" || pathname.startsWith("/brand/"))
-      return portal.fetch(request, env);
+      return portal.fetch(request, env, ctx);
     return new Response("Administration temporarily unavailable.", {
       status: 503,
       headers: { "Cache-Control": "no-store", "Retry-After": "120" },

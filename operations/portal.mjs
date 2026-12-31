@@ -1,6 +1,7 @@
 import { active, assigned, member, managed, identity, manage } from "./room-access.mjs";
 import { dealRoomEmail } from "./email.mjs";
 import { catalog, latest, sourceResponse } from "./imports.mjs";
+import { seal, signatureImage, signedFile, signer, termsProblem, today } from "./nda.mjs";
 import { portalHTML } from "./portal-ui.mjs";
 
 const owner = "kavin@irgdata.com";
@@ -133,8 +134,7 @@ const docList = (ids) => {
   return JSON.stringify(ids);
 };
 const valid = "revoked IS NULL AND sent IS NOT NULL AND expires>now()";
-const live = valid + " AND session_hash=$1 AND session_end>now()";
-async function portal(req, env, room, origin, admin) {
+async function portal(req, env, room, origin, admin, ctx) {
   const url = new URL(req.url);
   const external = await trustedGateway(req, env);
   const q = (sql, ...params) => query(env, sql, params);
@@ -196,7 +196,7 @@ async function portal(req, env, room, origin, admin) {
     guard(
       req.headers.get("Content-Type") === "application/json" &&
         Number(req.headers.get("Content-Length") || 0) <
-          (admin ? 260000 : 8192),
+          (admin ? 260000 : 200000),
       400,
     );
   const b =
@@ -329,19 +329,26 @@ async function portal(req, env, room, origin, admin) {
         "Check the agreement and version.",
       );
       const terms = b.terms.trim().replace(/\r\n?/g, "\n");
+      const problem = termsProblem(terms);
+      guard(!problem, 400, problem);
+      const [signatory, position] = [b.signatory, b.signatoryTitle].map((v) =>
+        typeof v === "string" && v.length <= 120 ? v.trim() : "");
+      guard(signatory && position, 400, "Enter the name and title of the person signing for IRG.");
+      const picture = b.signatoryImage ?? null;
+      guard(picture === null || signatureImage(picture), 400, "Use a smaller signature image.");
       const digest = await hash(terms);
       guard(env.ACCESS_DB&&env.ACCESS_DB!==env.PORTAL_DB,503);
       const [published] = await query({PORTAL_DB:env.ACCESS_DB},
-        `INSERT INTO investor.nda_versions(team_id,revision,terms,digest,publisher)
-      SELECT $1,$2::int+1,$3,$4,$5 WHERE $2=(SELECT coalesce(max(revision),0) FROM investor.nda_versions WHERE team_id=$1)
-      AND $4 IS DISTINCT FROM (SELECT digest FROM investor.nda_versions WHERE team_id=$1 ORDER BY revision DESC LIMIT 1)
+        `INSERT INTO investor.nda_versions(team_id,revision,terms,digest,publisher,signatory,signatory_title,signatory_image)
+      SELECT $1,$2::int+1,$3,$4,$5,$8,$9,coalesce($10,(SELECT signatory_image FROM investor.nda_versions WHERE team_id=$1 AND revision=$2 AND signatory=$8)) WHERE $2=(SELECT coalesce(max(revision),0) FROM investor.nda_versions WHERE team_id=$1)
+      AND NOT EXISTS(SELECT FROM investor.nda_versions WHERE team_id=$1 AND revision=$2 AND digest=$4 AND signatory=$8 AND signatory_title=$9 AND $10::text IS NULL)
       AND EXISTS(SELECT FROM investor.active_operators WHERE team=$1 AND user_id=$6 AND epoch=$7 AND is_owner)
       ON CONFLICT DO NOTHING RETURNING revision`,
         [current.teamId,
         b.previous,
         terms,
         digest,
-        operator,...authority],
+        operator,...authority,signatory,position,picture],
       );
       guard(
         published,
@@ -362,6 +369,13 @@ async function portal(req, env, room, origin, admin) {
       );
       guard(receipt, 404);
       return json(receipt);
+    }
+    if (action === "signedNda" && get) {
+      const file = await signedFile(env, await one(
+        "SELECT room,deal,file,certificate,signer,organization FROM investor.nda_signatures WHERE room=$1 AND id::text=$2",
+        rid, b.id), b.part);
+      guard(file, 404);
+      return file;
     }
     // Use the full database timestamp and ID, even when JS rounds timestamps to ms.
     const activity = (before = null) => q(
@@ -434,13 +448,18 @@ async function portal(req, env, room, origin, admin) {
         files,
         nda:
           (await one(
-            "SELECT revision,terms,published,digest FROM investor.nda_versions WHERE team_id=$1 ORDER BY revision DESC LIMIT 1",
+            "SELECT revision,terms,published,digest,signatory,signatory_title,signatory_image FROM investor.nda_versions WHERE team_id=$1 ORDER BY revision DESC LIMIT 1",
             current.teamId,
           )) ?? null,
         signatures: await q(
           `SELECT a.grant_id,a.signer,a.organization,a.accepted,a.version_id,a.verification,v.revision
  FROM investor.nda_acceptances a JOIN investor.nda_versions v ON v.id=a.version_id JOIN investor.grants g ON g.id=a.grant_id
  WHERE g.room=$1 ORDER BY a.accepted DESC`,
+          rid,
+        ),
+        signed: await q(
+          `SELECT n.id,n.email,n.signer,n.title,n.organization,n.signed,v.revision
+ FROM investor.nda_signatures n JOIN investor.nda_versions v ON v.id=n.version_id WHERE n.room=$1 ORDER BY n.signed DESC`,
           rid,
         ),
         imports: external ? await q(catalog, rid) : [],
@@ -616,49 +635,53 @@ async function portal(req, env, room, origin, admin) {
 
   guard(!image);
   if (action === "code" || action === "verify") {
-    guard(!get && /^[a-f0-9]{64}$/.test(b.ticket));
-    const ticket = await hash(b.ticket);
-    const proof = (code) => hash(env.PORTAL_PASS + ":" + b.ticket + ":" + code);
+    guard(!get);
+    // An invitation link stands in for typing the address. Either way the code goes to the mailbox.
+    let email = investorEmail(b.email);
+    if (b.ticket) {
+      guard(/^[a-f0-9]{64}$/.test(b.ticket));
+      email = (await one("SELECT email FROM investor.grants WHERE ticket=$1", await hash(b.ticket)))?.email;
+      guard(email);
+    }
+    guard(email, 400, "Enter a valid email address.");
+    guard(external || email === env.ALLOWED_RECIPIENT);
+    const proof = (code) => hash(env.PORTAL_PASS + ":" + email + ":" + code);
     if (action === "code") {
       const code = String(
         crypto.getRandomValues(new Uint32Array(1))[0] % 100000000,
       ).padStart(8, "0");
-      const g = await one(
-        `UPDATE investor.grants SET challenge=$2,challenged=now(),attempts=0,requests=requests+1
- WHERE ticket=$1 AND ` +
-          valid +
-          ` AND ($3::text IS NULL OR email=$3) AND (challenged IS NULL OR challenged<now()-interval '60 seconds') AND requests<30 RETURNING email`,
-        ticket,
+      const issued = await one(
+        `INSERT INTO investor.signins AS s(email,challenge) SELECT $1,$2
+ WHERE EXISTS(SELECT FROM investor.grants WHERE email=$1 AND ${valid})
+ ON CONFLICT(email) DO UPDATE SET challenge=$2,challenged=now(),attempts=0,
+ requests=CASE WHEN s.challenged<now()-interval '1 day' THEN 1 ELSE s.requests+1 END
+ WHERE s.challenged<now()-interval '60 seconds' AND (s.requests<30 OR s.challenged<now()-interval '1 day') RETURNING email`,
+        email,
         await proof(code),
-        external ? null : env.ALLOWED_RECIPIENT,
       );
-      guard(
-        g,
-        429,
-        "Invitation unavailable. Wait a minute before requesting another code.",
-      );
-      await mail(env, g.email, { code, external });
+      // Same answer and timing for every address, so nobody can test who was invited.
+      if (issued) {
+        const sent = mail(env, email, { code, external }).catch(() =>
+          console.error("Sign-in code not delivered"));
+        ctx?.waitUntil ? ctx.waitUntil(sent) : await sent;
+      }
       return json({});
     }
-    guard(/^\d{8}$/.test(b.code));
+    guard(/^\d{8}$/.test(b.code), 400, "Enter the eight-digit code.");
     const token = random();
-    const r = await one(
-      `WITH attempt AS (UPDATE investor.grants SET attempts=attempts+1,
- session_hash=CASE WHEN challenge=$2 THEN $3 ELSE session_hash END,
- session_end=CASE WHEN challenge=$2 THEN least(expires,now()+interval '2 hours') ELSE session_end END,
- verification=CASE WHEN challenge=$2 THEN gen_random_uuid() ELSE verification END,
- verified=CASE WHEN challenge=$2 THEN now() ELSE verified END,
+    const entered = await one(
+      `WITH attempt AS (UPDATE investor.signins SET attempts=attempts+1,
  challenge=CASE WHEN challenge=$2 THEN NULL ELSE challenge END
- WHERE ticket=$1 AND ` +
-        valid +
-        ` AND ($4::text IS NULL OR email=$4) AND challenge IS NOT NULL AND attempts<5 AND challenged>now()-interval '10 minutes' RETURNING id,session_hash)
- INSERT INTO investor.events(grant_id,kind) SELECT id,'Verified' FROM attempt WHERE session_hash=$3 RETURNING id`,
-      ticket,
+ WHERE email=$1 AND challenge IS NOT NULL AND attempts<5 AND challenged>now()-interval '10 minutes' RETURNING email,challenge),
+ entered AS (INSERT INTO investor.sessions(hash,email,expires) SELECT $3,email,now()+interval '2 hours' FROM attempt WHERE challenge IS NULL RETURNING email),
+ seen AS (UPDATE investor.grants SET verified=now() WHERE email IN (SELECT email FROM entered) AND ${valid} RETURNING id),
+ logged AS (INSERT INTO investor.events(grant_id,kind) SELECT id,'Verified' FROM seen)
+ SELECT email FROM entered`,
+      email,
       await proof(b.code),
       await hash(token),
-      external ? null : env.ALLOWED_RECIPIENT,
     );
-    guard(r, 403, "Invalid or expired code. Request another code if needed.");
+    guard(entered, 403, "Invalid or expired code. Request another code if needed.");
     return json(
       {},
       {
@@ -676,32 +699,10 @@ async function portal(req, env, room, origin, admin) {
     ?.match(/(?:^|; *)__Host-investor=([a-f0-9]{64})(?:;|$)/)?.[1];
   guard(cookie);
   const sid = await hash(cookie);
-  const g = await one(
-    `SELECT g.id,g.room,g.email,g.downloads,g.pdf_scope,g.all_files,g.expires,g.session_end,g.verification,r.name,p.welcome,p.cover,
-    v.id as version,v.revision,v.digest,a.accepted
-    FROM (SELECT * FROM investor.grants WHERE ${live}) g
-    JOIN "Dataroom" r ON g.room=r.id
-    LEFT JOIN investor.appearance p ON p.room=g.room
-    LEFT JOIN LATERAL (SELECT id,revision,digest FROM investor.nda_versions WHERE team_id=r."teamId" ORDER BY revision DESC LIMIT 1) v ON true
-    LEFT JOIN investor.nda_acceptances a ON a.grant_id=g.id AND a.verification=g.verification AND a.version_id=v.id`,
-    sid,
-  );
-  guard(g && (external || g.email === env.ALLOWED_RECIPIENT));
-  const record = (kind, f) =>
-    one(
-      "INSERT INTO investor.events(grant_id,kind,document,title) SELECT id,$2,$3,$4 FROM investor.grants WHERE " +
-        live +
-        " RETURNING id",
-      sid,
-      kind,
-      f?.id || null,
-      f?.name || null,
-    );
+  const session = await one("SELECT email,expires FROM investor.sessions WHERE hash=$1 AND expires>now()", sid);
+  guard(session && (external || session.email === env.ALLOWED_RECIPIENT));
   if (action === "logout" && !get) {
-    await q(
-      "UPDATE investor.grants SET session_hash=NULL WHERE session_hash=$1",
-      sid,
-    );
+    await q("UPDATE investor.sessions SET expires=now() WHERE hash=$1", sid);
     return json(
       {},
       {
@@ -712,75 +713,96 @@ async function portal(req, env, room, origin, admin) {
       },
     );
   }
-  // A verified mailbox permits only logout and NDA review until this login has accepted the current version.
+  // One row per live invitation of this mailbox, with the current agreement and this deal's signature.
+  const access = `SELECT g.id,g.room,g.email,g.downloads,g.pdf_scope,g.all_files,g.expires,r.name,p.welcome,coalesce(p.cover,'hero') cover,
+    v.id as version,v.revision,v.digest,v.terms,v.signatory,v.signatory_title,v.signatory_image,n.id as signature,n.signed
+    FROM (SELECT DISTINCT ON (room) * FROM investor.grants WHERE email=$1 AND ${valid} ORDER BY room,sent DESC) g
+    JOIN "Dataroom" r ON g.room=r.id
+    LEFT JOIN investor.appearance p ON p.room=g.room
+    LEFT JOIN LATERAL (SELECT * FROM investor.nda_versions WHERE team_id=r."teamId" ORDER BY revision DESC LIMIT 1) v ON true
+    LEFT JOIN investor.nda_signatures n ON n.room=g.room AND n.email=g.email AND n.version_id=v.id`;
+  if (action === "rooms" && !get)
+    return json({
+      email: session.email,
+      expires: session.expires,
+      rooms: (await q(access + " ORDER BY g.sent DESC", session.email)).map((r) => ({
+        id: r.room, name: r.name, welcome: r.welcome, cover: r.cover,
+        downloads: r.downloads === true, expires: r.expires, signed: Boolean(r.signature),
+      })),
+    });
+  guard(typeof b.room === "string");
+  const g = await one(access + " WHERE g.room=$2", session.email, b.room);
+  guard(g);
+  const record = (kind, f) =>
+    one(
+      "INSERT INTO investor.events(grant_id,kind,document,title) SELECT id,$2,$3,$4 FROM investor.grants WHERE id=$1 AND " +
+        valid +
+        " RETURNING id",
+      g.id,
+      kind,
+      f?.id || null,
+      f?.name || null,
+    );
+  // Before this deal's NDA is signed, a verified mailbox can only read and sign it.
   if (action === "agreement" && !get) {
-    const terms = g.version
-      ? (
-          await one(
-            "SELECT terms FROM investor.nda_versions WHERE id=$1",
-            g.version,
-          )
-        )?.terms
-      : null;
+    // Start the signing service while the investor reads.
+    if (!g.signature && g.version && env.SIGN)
+      ctx?.waitUntil?.(env.SIGN.fetch("https://sign.invalid/ready").catch(() => {}));
     return json({
       email: g.email,
-      expires: g.session_end,
+      expires: session.expires,
+      name: g.name,
       version: g.version,
-      revision: g.revision,
       digest: g.digest,
-      verification: g.verification,
-      terms,
-      accepted: g.accepted,
+      terms: g.terms,
+      signatory: g.signatory,
+      signatoryTitle: g.signatory_title,
+      date: today(),
+      viewed: new Date().toISOString(),
+      signed: g.signed,
     });
   }
-  if (action === "acceptNda" && !get) {
+  if (action === "sign" && !get) {
+    if (g.signature) return json({ signed: true });
     guard(
-      g.version &&
-        b.version === g.version &&
-        b.verification === g.verification &&
-        b.digest === g.digest,
+      g.version && b.version === g.version && b.digest === g.digest && b.date === today(),
       409,
-      "The agreement or session changed. Review it again.",
+      "The agreement changed. Review it again.",
     );
-    const signer = typeof b.signer === "string" ? b.signer.trim() : "";
-    const organization =
-      typeof b.organization === "string" ? b.organization.trim() : "";
-    guard(
-      b.agree === true &&
-        signer.length > 0 &&
-        signer.length <= 160 &&
-        organization.length <= 200 &&
-        !/[\x00-\x1f\x7f]/.test(signer + organization),
-      400,
-      "Enter your full name and confirm your agreement.",
+    const person = signer(b, g.terms);
+    guard(!person.problem, 400, person.problem);
+    guard(env.SIGN && env.REPLICA, 503, "Signing is unavailable right now. Please try again shortly.");
+    const viewed = new Date(b.viewed);
+    const ip = req.headers.get("X-IRG-Client") || "not recorded";
+    const sealed = await seal(env, hash, {
+      room: g.room, deal: g.name, email: g.email, version: g, person, image: b.signature, date: b.date, ip,
+      viewed: (viewed > Date.now() - 7200000 && viewed < Date.now() ? viewed : new Date()).toISOString(),
+    }).catch((e) => {
+      console.error(e.message);
+      guard(false, 503, "Your signature was not saved. Please try again in a moment.");
+    });
+    // Recheck the invitation and the version: either may have changed while the PDF was sealed.
+    const saved = await one(
+      `WITH signed AS (INSERT INTO investor.nda_signatures(id,room,deal,email,version_id,grant_id,signer,title,organization,address,terms,ip,agent,document,file,certificate)
+ SELECT gen_random_uuid(),g.room,g.name,g.email,g.version,g.id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12 FROM (${access}) g WHERE g.room=$2 AND g.version=$13::uuid
+ ON CONFLICT DO NOTHING RETURNING grant_id)
+ INSERT INTO investor.events(grant_id,kind,title) SELECT grant_id,'NDA signed',$14 FROM signed RETURNING id`,
+      session.email, g.room, person.signer, person.title, person.organization, person.address, sealed.terms,
+      ip.slice(0, 64), (req.headers.get("User-Agent") || "").slice(0, 300), sealed.document, sealed.file, sealed.certificate,
+      g.version, "Version " + g.revision,
     );
-    const signed = await one(
-      `WITH accepted AS (
-      INSERT INTO investor.nda_acceptances(grant_id,verification,email,signer,organization,version_id)
-      SELECT g.id,g.verification,g.email,$2,$3,$4::uuid FROM (SELECT * FROM investor.grants WHERE ${live} FOR UPDATE) g
-      JOIN "Dataroom" r ON g.room=r.id
-      WHERE g.verification=$5 AND $4::uuid=(SELECT id FROM investor.nda_versions WHERE team_id=r."teamId" ORDER BY revision DESC LIMIT 1)
-      ON CONFLICT DO NOTHING RETURNING grant_id)
-      INSERT INTO investor.events(grant_id,kind,title) SELECT grant_id,'NDA accepted',$6 FROM accepted RETURNING id`,
-      sid,
-      signer,
-      organization,
-      g.version,
-      g.verification,
-      "Version " + g.revision,
-    );
-    guard(
-      signed,
-      409,
-      "The agreement or session changed. Refresh and try again.",
-    );
-    return json({ accepted: true });
+    // A second tab may have signed first. That signature stands.
+    guard(saved || (await one(access + " WHERE g.room=$2 AND n.id IS NOT NULL", session.email, g.room)),
+      409, "The agreement changed. Review it again.");
+    return json({ signed: true });
   }
-  guard(
-    g.version && g.accepted,
-    428,
-    "Accept the current nondisclosure agreement before accessing the room.",
-  );
+  guard(g.version && g.signature, 428, "Sign this deal's nondisclosure agreement to open its documents.");
+  if (action === "nda" && get) {
+    const file = await signedFile(env, await one(
+      "SELECT room,deal,file,certificate,signer,organization FROM investor.nda_signatures WHERE id=$1", g.signature), b.part);
+    guard(file, 404);
+    return file;
+  }
   const pdfAccess = " AND ($2::jsonb='true'::jsonb OR $2::jsonb @> jsonb_build_array(jsonb_build_array(d.id,p.revision,p.file)))";
   const scope=JSON.stringify(g.all_files===true||(g.pdf_scope??[]));
   const assetAccess = (n) => ` AND a.approved AND EXISTS(SELECT FROM investor.grants own WHERE own.id=$${n} AND own.room=a.room AND (own.all_files OR a.id=ANY(own.asset_ids)))`;
@@ -808,8 +830,10 @@ async function portal(req, env, room, origin, admin) {
       downloads: g.downloads === true,
       name: g.name,
       welcome: g.welcome,
-      cover: g.cover || "hero",
+      cover: g.cover,
       expires: g.expires,
+      session: session.expires,
+      signed: g.signed,
     });
   }
   const imported = String(b.doc).startsWith("src-");
@@ -925,10 +949,10 @@ async function portal(req, env, room, origin, admin) {
   guard(obj, 404);
   return new Response(obj.body, { headers: { "Content-Type": "image/jpeg" } });
 }
-export async function servePortal(req, env, room, origin, admin) {
+export async function servePortal(req, env, room, origin, admin, ctx) {
   let res;
   try {
-    res = await portal(req, env, room, origin, admin);
+    res = await portal(req, env, room, origin, admin, ctx);
   } catch (e) {
     res =
       e instanceof Response

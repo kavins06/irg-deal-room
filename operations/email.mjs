@@ -106,7 +106,7 @@ function invitationEmail({ link, name, end, downloads }) {
     preview: "IRG Data & Power has invited you to review a private data room.",
     heading: name,
     intro:
-      "IRG Data & Power has invited you to review this data room. Verify your email and accept the nondisclosure agreement to view the files.",
+      "IRG Data & Power has invited you to review this data room. Sign in with your email, then sign the nondisclosure agreement for this deal to open the files.",
     content: `<table ${table} class="panel" style="background:#f3f5f2;border-radius:8px">
           <tr><td class="quiet" style="padding:15px 12px 4px 16px;color:#555d59;font:14px/21px ${font}">Access</td>
               <td class="ink" style="padding:15px 16px 4px 0;color:#191a1c;font:600 14px/21px ${font}">${access}</td></tr>

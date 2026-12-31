@@ -1,6 +1,6 @@
 // No network or real invitations. All responses, including login, are local.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 import { portalHTML } from "./portal-ui.mjs";
@@ -95,7 +95,7 @@ try {
   const errors = [], playback = [], sent = [];
   const terms = process.env.NDA_TEST
     ? readFileSync(process.env.NDA_TEST, "utf8")
-    : "Test terms for investor access.";
+    : "1. Parties\n\nBetween IRG and {{recipient}} of {{address}} about {{deal}} on {{date}}.";
   let signed = true, superAdmin=false, assigned=false;
   const agreement = {
     terms,
@@ -105,6 +105,12 @@ try {
     verification: "xyz",
     email: people[0].email,
     expires: day(-1),
+    name: rooms[0].name,
+    date: "January 5, 2027",
+    viewed: day(0),
+    signatory: "Pat Example",
+    signatoryTitle: "Manager",
+    signatory_title: "Manager",
   };
 
   page.setDefaultTimeout(4000);
@@ -149,7 +155,7 @@ try {
       return route.fulfill({ path: "brand/hero.webp" });
     if (req.method() !== "POST") return route.fulfill({ status: 404 });
     const action = req.postDataJSON().action;
-    if (["review", "invite"].includes(action)) sent.push(req.postDataJSON());
+    if (["review", "invite", "publishNda"].includes(action)) sent.push(req.postDataJSON());
     if(action==="changeAdmin"){
       assert(superAdmin);
       const {email,room,operation}=req.postDataJSON();
@@ -160,11 +166,15 @@ try {
     if (action === "ping" && req.postDataJSON().playedMs)
       playback.push(req.postDataJSON().playedMs);
     if (action === "verify") signed = false;
-    if (action === "acceptNda") {
+    if (action === "sign") {
       const data = req.postDataJSON();
-      assert.equal(data.verification, "xyz");
+      assert.equal(data.room, "r0");
       assert.equal(data.signer, "Alex Morgan");
+      assert.equal(data.organization, "Example Fund");
+      assert.equal(data.date, agreement.date);
       assert.equal(data.agree, true);
+      assert.match(data.signature, /^data:image\/png;base64,/);
+      if (process.env.SHOTS) writeFileSync(process.env.SHOTS + "/signature.png", Buffer.from(data.signature.split(",")[1], "base64"));
       signed = true;
     }
     if (action === "list" && !signed)
@@ -173,8 +183,8 @@ try {
         json: { error: "Agreement required" },
       });
     const result = {
-      agreement,
-      acceptNda: {},
+      agreement: { ...agreement, signed: signed ? day(0) : null },
+      sign: { signed: true },
       ndaReceipt: {
         ...agreement,
         accepted: day(0),
@@ -187,9 +197,13 @@ try {
       ping: {},
       logout: {},
       adminAccess:{admins:[{email:"other@example.org",assigned,enabled:true}],history:[]},
-      rooms: { rooms, superAdmin, recipient: "admin@example.org", external: true },
+      rooms: p === "/investor" ? {
+        email: people[0].email, expires: day(-1),
+        rooms: rooms.map((r, i) => ({ ...r, expires: day(-20), downloads: i > 0, signed: i === 0 ? signed : i === 2 })),
+      } : { rooms, superAdmin, recipient: "admin@example.org", external: true },
       review: { changed: 1 },
       invite: { message: "x" },
+      publishNda: { revision: 2 },
       activity: {events: [{...events[0], title:"Earlier activity"}], older:null},
       report: {
         older: "42",
@@ -204,6 +218,7 @@ try {
             revision: 1,
           },
         ],
+        signed: [{ id: "n0", email: people[0].email, signer: "Alex Morgan", title: "Partner", organization: "Example Fund", signed: day(0), revision: 1 }],
         imports: [
           {
             id: "src-1",
@@ -231,6 +246,8 @@ try {
           folder: i === 1 ? "Engineering" : "",
         })),
         expires: day(-5),
+        session: day(-1),
+        signed: day(0),
         email: people[0].email,
         downloads: page.viewportSize().width !== 320,
         welcome: "Review the project documents and investment materials below.",
@@ -246,6 +263,22 @@ try {
   superAdmin=true;
   await page.reload();
   await page.waitForSelector("#nda-edit");
+  await page.click("#nda-edit");
+  const scan = process.env.SIGNATURE_TEST ? readFileSync(process.env.SIGNATURE_TEST) : Buffer.from((await page.evaluate(() => {
+    const c = Object.assign(document.createElement("canvas"), { width: 200, height: 80 }), p = c.getContext("2d");
+    p.fillStyle = "#fff"; p.fillRect(0, 0, 200, 80); p.lineWidth = 3; p.moveTo(20, 60); p.lineTo(180, 20); p.stroke();
+    return c.toDataURL();
+  })).split(",")[1], "base64");
+  await page.setInputFiles("[name=picture]", { name: "signature.png", mimeType: "image/png", buffer: scan });
+  await page.check("[name=confirmed]");
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/publish.png" });
+  await page.click("#ir-form .btn.primary");
+  await page.waitForSelector("dialog[open]", { state: "hidden" });
+  const published = sent.at(-1);
+  assert.equal(published.signatory, "Pat Example");
+  assert.match(published.signatoryImage, /^data:image\/png;base64,/);
+  assert(published.signatoryImage.length < 150000);
+  if (process.env.SHOTS) writeFileSync(process.env.SHOTS + "/signatory.png", Buffer.from(published.signatoryImage.split(",")[1], "base64"));
   page.once("dialog",d=>d.accept());
   await page.click('[data-role-action=assign]');
   await page.waitForSelector('[data-role-action=remove]');
@@ -287,7 +320,7 @@ try {
     ]) {
       const admin = !["login", "investor"].includes(tab);
       await page.goto(
-        "https://example.invalid/" + (admin ? "access#r0/" + tab : tab),
+        "https://example.invalid/" + (admin ? "access#r0/" + tab : tab === "investor" ? "investor#room/r0" : tab),
       );
       await page.waitForTimeout(220);
       await page.evaluate(() => document.fonts.ready);
@@ -339,6 +372,7 @@ try {
         await page.click("[data-history] button");
         await page.locator("[data-history]").getByText(/Earlier activity/).waitFor();
         const download = page.waitForEvent("download");
+        assert.equal(await page.locator('#ir-modal a[href*="signedNda"]').count(), 2);
         await page.click("[data-receipt]");
         assert.ok(
           readFileSync(await (await download).path(), "utf8").includes(terms),
@@ -443,36 +477,56 @@ try {
           await page.screenshot({
             path: process.env.SHOTS + "/verify" + width + ".png",
           });
+        await page.click("#other");
+        await page.fill("#email", people[0].email);
         await page.click("#send");
         await page.fill("#code", "12345678");
         await page.click("#submit");
+        const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        await page.waitForSelector(".iv-roomcard");
+        assert.equal(await page.locator(".iv-roomcard").count(), 3);
+        assert.equal(await overflow(), 0);
+        await page.waitForTimeout(200);
+        if (process.env.SHOTS)
+          await page.screenshot({ path: process.env.SHOTS + "/lobby" + width + ".png", fullPage: true });
+        await page.click(".iv-roomcard");
         await page.waitForSelector("#nda-sign");
         assert.equal(await page.locator("#docs").count(), 0);
         assert.equal(await page.isDisabled("#nda-submit"), true);
-        assert.equal(
-          await page.evaluate(
-            () => document.documentElement.scrollWidth - innerWidth,
-          ),
-          0,
-        );
-        if (process.env.SHOTS)
-          await page.screenshot({
-            path: process.env.SHOTS + "/nda" + width + ".png",
-            fullPage: true,
-          });
-        if (width === 320) {
-          await page.click("#nda-decline");
-          await page.waitForSelector("#step");
-          assert.equal(await page.locator("#docs").count(), 0);
-        } else {
-          await page.fill("[name=signer]", "Alex Morgan");
+        assert.equal(await overflow(), 0);
+        await page.goBack();
+        await page.waitForSelector(".iv-roomcard");
+        await page.goForward();
+        await page.waitForSelector("#nda-sign");
+        await page.fill("[name=signer]", "Alex Morgan");
+        assert.equal(await page.textContent("[data-fill=recipient]"), "Alex Morgan");
+        await page.fill("[name=organization]", "Example Fund");
+        assert.equal(await page.textContent("[data-fill=recipient]"), "Example Fund");
+        await page.fill("[name=address]", "1 Test Street");
+        await page.check("[name=agree]");
+        // An organization needs a title.
+        assert.equal(await page.isDisabled("#nda-submit"), true);
+        await page.fill("[name=title]", "Partner");
+        assert.equal(await page.isDisabled("#nda-submit"), false);
+        if (width === 390) {
+          await page.click("[data-mode=draw]");
           assert.equal(await page.isDisabled("#nda-submit"), true);
-          await page.check("[name=agree]");
-          await page.click("#nda-submit");
-          await page.waitForSelector("#docs");
-          await page.reload();
-          await page.waitForSelector("#docs");
+          await page.locator(".nda-pad canvas").scrollIntoViewIfNeeded();
+          const box = await page.locator(".nda-pad canvas").boundingBox();
+          await page.mouse.move(box.x + 30, box.y + 60);
+          await page.mouse.down();
+          for (let n = 1; n < 9; n++) await page.mouse.move(box.x + 30 + n * 25, box.y + 45 + 25 * (n % 2));
+          await page.mouse.up();
+          assert.equal(await page.isDisabled("#nda-submit"), false);
         }
+        if (process.env.SHOTS)
+          await page.screenshot({ path: process.env.SHOTS + "/nda" + width + ".png", fullPage: true });
+        await page.click("#nda-submit");
+        await page.waitForSelector("#docs");
+        await page.reload();
+        await page.waitForSelector("#docs");
+        await page.click(".iv-back");
+        await page.waitForSelector(".iv-roomcard");
       }
     }
 

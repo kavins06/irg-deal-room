@@ -6,7 +6,7 @@
 |---|---|
 | Kavin | All rooms in verified owner teams, assignment, removal, suspension, reinstatement, the latest 100 team access events and NDA publication. Uses scoped library routes. No legacy backend passthrough. |
 | Brian, Darya, Kevin and Scotty | Create rooms and manage personally created or explicitly assigned rooms. Access includes unapproved originals, previous sealed versions, uploads, review, invitation and download decisions, revocation, analytics and room settings. |
-| Investor | Email challenge, valid grant and current NDA receipt. View-only by default. Explicit download permission remains separate. A new invitation pins selected PDF revisions and the approved imported IDs reviewed in the selected folders. |
+| Investor | Emailed code, then a list of every room shared with that address. Each room's documents need a valid grant and a signature on the current NDA for that deal. View-only by default. Explicit download permission remains separate. A new invitation pins selected PDF revisions and the approved imported IDs reviewed in the selected folders. |
 
 ## Preconditions for a later approved cutover
 
@@ -32,6 +32,12 @@ Files are Shared or Private. An invitation covers everything shared in the room,
 2. Deploy the Worker modules. The container image, gateway and bindings do not change.
 3. Roll back by redeploying the previous Worker. It ignores all_files, so whole-room investors see no files until the new Worker returns or they are reinvited. It does not widen anyone's access.
 
+## Per-deal NDA signing (separate release)
+
+Investors sign in with their email and see their rooms. The first time they open a room they sign its NDA, and only then does the server return anything from inside it. The signed PDF and certificate go to the originals bucket and its replica, and the record to investor.nda_signatures, which the application can add to but not change. Earlier click-through acceptances stay in investor.nda_acceptances and do not open rooms. Publishing a new version asks for a new signature in every room.
+
+Release steps are in sign/README.md. Roll back by activating the previous Worker: deal-nda.sql only adds, so it can stay. The previous Worker shows double-brace fields as they are written, so republish the earlier text if the rollback lasts.
+
 ## Local verification
 
-Run node gateway-check.mjs, bash test-portal.sh, node --test private-build.test.mjs vault-replica.test.mjs admin-auth.test.mjs staging-snapshot.test.mjs email.test.mjs room-setup.test.mjs and NODE_PATH=/usr/lib/node_modules/rea-agents/node_modules node workspace.browser.mjs with existing Playwright. Run bash native/supported-host/run.sh from a disposable copy with existing dependencies and import-room.py since it rebuilds the local fixture Site. None of these test paths authorizes production activity.
+Run node gateway-check.mjs, bash test-portal.sh, bash sign/check.sh, node --test private-build.test.mjs vault-replica.test.mjs admin-auth.test.mjs staging-snapshot.test.mjs email.test.mjs room-setup.test.mjs and NODE_PATH=/usr/lib/node_modules/rea-agents/node_modules node workspace.browser.mjs with existing Playwright. Run bash native/supported-host/run.sh from a disposable copy with existing dependencies and import-room.py since it rebuilds the local fixture Site. None of these test paths authorizes production activity.
