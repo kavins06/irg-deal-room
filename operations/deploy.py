@@ -8,18 +8,27 @@ Bindings, secrets and the container image carry over from the latest version.
 Entry defaults to stage-worker.mjs. maintenance.mjs closes the site and
 continuity.mjs opens it to investors only.
 """
-import json,sys,tomllib,requests
+import json,sys,time,tomllib,requests
 from pathlib import Path
 HERE=Path(__file__).parent
-BASE='https://api.cloudflare.com/client/v4/accounts/21435cbb985341f14c7da5f754e90b70/workers/scripts/irg-dealroom-staging'
+ACCOUNT='https://api.cloudflare.com/client/v4/accounts/21435cbb985341f14c7da5f754e90b70'
+WORKER='/workers/scripts/irg-dealroom-staging'
 MODULES='stage-worker portal admin-auth admin-ui imports portal-ui brand insights-ui investor-ui library-ui email room-setup room-access restricted-routes'.split()
-def call(method,path,**kw):
+def call(method,path,base=ACCOUNT+WORKER,**kw):
     token=tomllib.loads((Path.home()/'.config/.wrangler/config/default.toml').read_text())['oauth_token']
-    r=requests.request(method,BASE+path,headers={'Authorization':'Bearer '+token},timeout=90,**kw)
+    r=requests.request(method,base+path,headers={'Authorization':'Bearer '+token},timeout=90,**kw)
     if r.status_code==401: raise SystemExit('Login expired. Run: wrangler whoami')
     if not r.ok: raise SystemExit(f'{r.status_code} {r.text[:600]}')
     return r.json()['result']
 def active(): return call('GET','/deployments')['deployments'][0]['versions']
+def prepare(image):
+    # Without this Cloudflare answers "Image not found" when the container starts and nobody can sign in.
+    for _ in range(40):
+        status=call('POST','/containers/image-preparations',ACCOUNT,json={'image':image})
+        if status['status']=='ready': return
+        if status['status']=='error': raise SystemExit(f'Image not usable: {status}')
+        time.sleep(5)
+    raise SystemExit('Image still being prepared. Run activate again shortly.')
 def upload(message,entry='stage-worker.mjs'):
     latest=call('GET','/versions')['items'][0]['id']
     if [v['version_id'] for v in active()]!=[latest]: print('Note: settings carry over from',latest,'which is not the active version.')
@@ -36,6 +45,8 @@ if __name__=='__main__':
     if op=='status': print(json.dumps(active()))
     elif op=='upload' and args: print('uploaded, inactive:',upload(*args[:2]))
     elif op=='activate' and len(args)==2:
+        for c in call('GET','/versions/'+args[0])['resources']['script_runtime']['containers']:
+            for image in c['images'].values(): prepare(image)
         call('POST','/deployments',json={'strategy':'percentage','versions':[{'version_id':args[0],'percentage':100}],'annotations':{'workers/message':args[1]}})
         print('active:',json.dumps(active()))
     else: raise SystemExit(__doc__)
