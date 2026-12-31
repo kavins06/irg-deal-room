@@ -1,0 +1,17 @@
+PASS legacy invitation scope frozen to existing published PDF
+PASS scoped PDF upload with mocked storage and Papermark, foreign room blocked before write
+PASS super admin assignment, creator rights, same-team denial, restricted files, suspension, key expiry and audited reinstatement
+PASS server preview binding, foreign room, forgery and replay denial
+PASS replaced PDF excluded from previous grant and direct view
+PASS replaced PDF excluded from previous grant and direct view
+PASS mandatory NDA, receipt isolation, reacceptance and protected content
+PASS view-only video, download denial, event binding and withdrawal
+PASS private import, folder permissions, view-only, isolation, withdrawal, no automatic re-grant
+PASS explicit video download permission and session isolation
+PASS same-time pagination, room boundaries, active visitors and cumulative playback
+PASS: external delivery, recipient binding, staging restrictions, reinvite, failed delivery,  room boundaries, mailbox challenges, replay, views, downloads, engagement, history, expiry, revocation
+PASS migration rollback and commit preserve sessions, grants, asset IDs, NDA, downloads and existing link rows. New and edited links denied
+PASS separate restricted portal, management and creator principals. Missing, spoofed, email-only and unverified identities denied
+PASS gateway to Worker to PostgreSQL, scoped folders, documents and PDF. Legacy, raw API, foreign and unsigned origin denied
+PASS both lock orderings, no residual assignments, stale sessions denied after reinstatement, inactive creation rolled back
+PASS downgrade, deletion and email rotation revoke enrollment. Rejoin does not restore assignments. Investor records unchanged

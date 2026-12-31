@@ -1,0 +1,24 @@
+# The folder also holds a retired Papermark checkout (branch vps-preview).
+# Track only the deal room.
+/*
+!/.gitignore
+!/README.md
+!/LOCAL_SETUP.md
+!/compose.yaml
+!/equipment-data-room.service
+!/local-mail.mjs
+!/opensource/
+!/operations/
+
+# Secrets and generated files, at any depth
+.env
+.env.*
+!/opensource/.env.example
+*.pem
+.dev.vars*
+.wrangler/
+node_modules/
+.next/
+dist/
+*.tsbuildinfo
+next-env.d.ts

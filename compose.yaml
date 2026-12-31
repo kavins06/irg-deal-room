@@ -1,0 +1,46 @@
+services:
+  mail:
+    profiles: ["legacy-preview"]
+    restart: unless-stopped
+    image: node:24-alpine
+    user: node
+    command: ["node", "/local-mail.mjs"]
+    environment:
+      INBOX_AUTH_HASH: ${INBOX_AUTH_HASH}
+      RESEND_API_KEY: ${RESEND_API_KEY}
+    ports: ["127.0.0.1:8301:8301"]
+    tmpfs: ["/tmp"]
+    volumes: ["./local-mail.mjs:/local-mail.mjs:ro"]
+  postgres:
+    restart: unless-stopped
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: papermark
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports: ["127.0.0.1:55439:5432"]
+    volumes: ["database:/var/lib/postgresql/data"]
+  redis:
+    restart: unless-stopped
+    image: redis:7.4-alpine
+  redis-http:
+    restart: unless-stopped
+    image: hiett/serverless-redis-http:latest
+    depends_on: [redis]
+    environment:
+      SRH_MODE: env
+      SRH_TOKEN: ${UPSTASH_REDIS_REST_TOKEN}
+      SRH_CONNECTION_STRING: redis://redis:6379
+    ports: ["127.0.0.1:8079:80"]
+  storage:
+    restart: unless-stopped
+    image: chrislusf/seaweedfs:latest
+    command: ["mini", "-dir=/data"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${NEXT_PRIVATE_UPLOAD_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${NEXT_PRIVATE_UPLOAD_SECRET_ACCESS_KEY}
+      S3_BUCKET: equipment,equipment-archive
+    ports: ["127.0.0.1:8333:8333"]
+    volumes: ["files:/data"]
+volumes:
+  database:
+  files:

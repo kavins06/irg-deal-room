@@ -1,0 +1,18 @@
+{"probe":"synthetic","tool":"probe_identity","synthetic":true,"status":"missing_identity","subjectPresent":false,"emailPresent":false,"at":1797818504118}
+{"probe":"synthetic","tool":"synthetic_review","synthetic":true,"status":"pending","subjectPresent":true,"emailPresent":true,"run":"0d59541c-ac47-48b3-9dbd-12f3581b2baa","at":1797818504242}
+{"probe":"synthetic","tool":"probe_result","synthetic":true,"status":"unknown_or_expired","subjectPresent":true,"emailPresent":true,"at":1797818504243}
+{"probe":"synthetic","tool":"record_synthetic_choice","synthetic":true,"status":"invalid","subjectPresent":true,"emailPresent":true,"run":"0d59541c-ac47-48b3-9dbd-12f3581b2baa","at":1797818504243}
+{"probe":"synthetic","tool":"probe_result","synthetic":true,"status":"pending","subjectPresent":true,"emailPresent":true,"run":"0d59541c-ac47-48b3-9dbd-12f3581b2baa","at":1797818504429}
+{"probe":"synthetic","tool":"record_synthetic_choice","synthetic":true,"status":"cancelled_simulation","subjectPresent":true,"emailPresent":true,"run":"0d59541c-ac47-48b3-9dbd-12f3581b2baa","at":1797818504476}
+{"probe":"synthetic","tool":"record_synthetic_choice","synthetic":true,"status":"replay_rejected","subjectPresent":true,"emailPresent":true,"run":"0d59541c-ac47-48b3-9dbd-12f3581b2baa","at":1797818504525}
+{"probe":"synthetic","tool":"probe_result","synthetic":true,"status":"cancelled_simulation","subjectPresent":true,"emailPresent":true,"run":"0d59541c-ac47-48b3-9dbd-12f3581b2baa","at":1797818504546}
+{"probe":"synthetic","tool":"synthetic_review","synthetic":true,"status":"pending","subjectPresent":true,"emailPresent":true,"run":"47f87bba-4af4-41e4-8c2a-fd8710f64eff","at":1797818504555}
+{"probe":"synthetic","tool":"probe_result","synthetic":true,"status":"unknown_or_expired","subjectPresent":true,"emailPresent":true,"at":1797818504556}
+{"probe":"synthetic","tool":"record_synthetic_choice","synthetic":true,"status":"invalid","subjectPresent":true,"emailPresent":true,"run":"47f87bba-4af4-41e4-8c2a-fd8710f64eff","at":1797818504556}
+{"probe":"synthetic","tool":"probe_result","synthetic":true,"status":"pending","subjectPresent":true,"emailPresent":true,"run":"47f87bba-4af4-41e4-8c2a-fd8710f64eff","at":1797818504707}
+{"probe":"synthetic","tool":"record_synthetic_choice","synthetic":true,"status":"confirmed_simulation","subjectPresent":true,"emailPresent":true,"run":"47f87bba-4af4-41e4-8c2a-fd8710f64eff","at":1797818504758}
+{"probe":"synthetic","tool":"record_synthetic_choice","synthetic":true,"status":"replay_rejected","subjectPresent":true,"emailPresent":true,"run":"47f87bba-4af4-41e4-8c2a-fd8710f64eff","at":1797818504808}
+{"probe":"synthetic","tool":"probe_result","synthetic":true,"status":"confirmed_simulation","subjectPresent":true,"emailPresent":true,"run":"47f87bba-4af4-41e4-8c2a-fd8710f64eff","at":1797818504829}
+{"probe":"synthetic","tool":"synthetic_review","synthetic":true,"status":"pending","subjectPresent":true,"emailPresent":true,"run":"0941862c-ddf0-4250-b572-696077616e15","at":1797818504836}
+{"probe":"synthetic","tool":"record_synthetic_choice","synthetic":true,"status":"confirmed_simulation","subjectPresent":true,"emailPresent":true,"run":"0941862c-ddf0-4250-b572-696077616e15","at":1797818504837}
+PASS LOCAL ONLY. Model-shaped arguments without marker rejected. Raw same-identity client with marker succeeded without a click.

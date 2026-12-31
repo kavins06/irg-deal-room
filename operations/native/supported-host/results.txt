@@ -1,0 +1,74 @@
+✔ discovery, tool descriptions and per-user access (21.37452ms)
+✔ all six templates round trip through the IRG review link (7.101382ms)
+✔ custom folders retain the user's numeric labels and order (0.435635ms)
+✔ reject unsafe fields, invalid templates and invalid folder sets (1.900688ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 80.009587
+Built /tmp/tmp.jn68xoUQia/native/site/dist
+Artifact is valid ESM and exports default.fetch
+PASS model-visible arguments, identity, authorization, missing files, tampering, expiry and stale revision all blocked before downloads
+Private room c639b3c90f24a44f69a1eddfd created with 2 files. No investor links or grants were created. Existing team rules may allow internal access.
+PASS real Chrome click through mock host, app catalog, sandboxed previews, two matching private vaults and replay
+PASS approval checkpoint detects withdrawn approval, moved file and changed SHA with original IDs
+PASS scoped roster, accurate approval wording and portal eligibility across unsealed, superseding and equal-count revisions
+PASS separate app-only approval click, audit fields, cross-purpose, mutation, link, grant and replay checks
+PASS failed backup, orphan reconciliation, corrupt bytes, concurrency, namespace isolation. Direct receipt without simulated trusted interaction denied.
+PASS four fixture roles denied cross-duty execution, direct cleanup, audit mutation, vault reads and enrollment edits
+PASS unchanged authority preserved, deletion, downgrade, team and user reassignment revoked, reinstatement required explicit fresh enrollment
+PASS two blocked issuers at 127, exactly one issued, 128 pending. Sweep redacted 128 expired manifests and purged 128 aged tombstones, fresh receipt retained
+PASS candidate discovery, hidden metadata, identity, binding, stale/expired receipts and purpose checks
+PASS refusal left a pending receipt, no retry. Explicit cancellation and consumed receipt survived instance replacement
+PASS process death before and after receipt commit, independent cancellation vs redemption, no automatic retry
+PASS real Chrome cross-origin fixture: cancel, simulated host denial, transfer, separate approval and replay
+BOUNDARY demonstrated: same authorized raw client redeemed a genuine receipt without a click. Exactly one concurrent redemption succeeded. No grants or links.
+PASS synthetic portal review removed grant membership, list and view access. Reapproval did not restore investor access.
+PASS stale authority denied. Rotated status requires reconciliation. Independent audited inspection confirmed committed room, cleanup denied
+PASS terminal manifests erased. Retry blocked until disposition. Quarantine, hold, inventory drift, expiry and replay guarded. Two synthetic orphan replicas cleared, committed objects retained
+PASS native creator assignment, suspended admin denied and removed room assignment blocks approval
+PASS conflicting import blocked disposal, overdue case visible until cleanup, revoked in-flight work fenced and quarantined
+PASS same-team receipt isolation, scoped DB and vault writes, revocation between replicas, concurrent recovery, retained orphan and fresh-prefix retry
+PASS portal/native overlapping inserts [ 'native', 'portal' ] one winner native no duplicate
+PASS portal/native overlapping inserts [ 'portal', 'native' ] one winner native no duplicate
+PASS PostgreSQL lock holder and blocked contender [ 'portal', 'native' ] one winner portal no duplicate
+PASS PostgreSQL lock holder and blocked contender [ 'native', 'portal' ] one winner native no duplicate
+PASS durable expiry fencing and new-review retry
+PASS 12 PDF, 12000000 bytes, 24 pages, async status and replay, elapsed ms 2477
+✔ simultaneous confirmations in order ["Atlas One","  ＡTLAS    One "] (32.796721ms)
+✔ simultaneous confirmations in order ["  ＡTLAS    One ","Atlas One"] (2.701364ms)
+✔ list errors fail closed and an interrupted creation can be checked again (1.80759ms)
+✔ legacy room responses and invalid team responses (1.394408ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 90.884605
+PASS browser and MCP, IRG sign-in, explicit confirmation, folder retry, duplicate detection, invalid fields, mobile and desktop
+Cleanup race regressions, PostgreSQL 16.16
+PASS replica ownership cannot be detached with a null job
+PASS room followed by import in one transaction while cleanup waits, no lock inversion
+PASS previously committed unsealed import prevented disposal
+PASS disposer blocked on pending writer then COMMIT 2 retained 1 reference
+PASS disposer blocked on pending writer then ROLLBACK 0 retained 0 references
+PASS expired inspection rejected claim lock wait 2 retained
+PASS expired inspection rejected object lock wait 2 retained
+PASS same-count digest replacement rolled disposal back
+PASS pending removal did not hide committed reference
+PASS writer waited on disposal commit rejected late insert, update and destination reuse
+PASS writer waited on disposal rollback allowed import and retained both replicas
+PASS pending update committed during wait, retained both replicas
+PASS pending room committed during wait, retained both replicas
+PASS expiry during pending reference rollback prevented disposal
+PASS deferred freshness rejected late explicit commit and rolled back deletion, marker and audit
+PASS immediate constraints still reject expired cleanup after object lock wait
+PASS stale transaction snapshot cannot hide committed conflict
+PASS stale writer snapshot cannot bypass retired key
+PASS concurrent disposal consumed one inspection once, retirement marker cannot be reset

@@ -1,0 +1,46 @@
+✔ discovery, tool descriptions and per-user access (31.16044ms)
+✔ all six templates round trip through the IRG review link (7.614583ms)
+✔ custom folders retain the user's numeric labels and order (0.683739ms)
+✔ reject unsafe fields, invalid templates and invalid folder sets (3.493614ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 109.63764
+Built /srv/support-repos/equipment-data-room/operations/native/site/dist
+Artifact is valid ESM and exports default.fetch
+PASS model-visible arguments, identity, authorization, missing files, tampering, expiry and stale revision all blocked before downloads
+Private room c147fd181862f487fb5229e3f created with 2 files. No investor links or grants were created. Existing team rules may allow internal access.
+PASS real Chrome click through mock host, app catalog, sandboxed previews, two matching private vaults and replay
+PASS approval checkpoint detects withdrawn approval, moved file and changed SHA with original IDs
+PASS scoped roster, accurate approval wording and portal eligibility across unsealed, superseding and equal-count revisions
+PASS separate app-only approval click, audit fields, cross-purpose, mutation, link, grant and replay checks
+PASS failed backup, orphan reconciliation, corrupt bytes, concurrency, namespace isolation. Direct receipt without simulated trusted interaction denied.
+PASS candidate discovery, hidden metadata, identity, binding, stale/expired receipts and purpose checks
+PASS refusal left a pending receipt, no retry. Explicit cancellation and consumed receipt survived instance replacement
+PASS process death before and after receipt commit, independent cancellation vs redemption, no automatic retry
+PASS real Chrome cross-origin fixture: cancel, simulated host denial, transfer, separate approval and replay
+BOUNDARY demonstrated: same authorized raw client redeemed a genuine receipt without a click. Exactly one concurrent redemption succeeded. No grants or links.
+PASS synthetic portal review removed grant membership, list and view access. Reapproval did not restore investor access.
+PASS same-team receipt isolation, scoped DB and vault writes, revocation between replicas, concurrent recovery, retained orphan and fresh-prefix retry
+PASS portal/native overlapping inserts [ 'native', 'portal' ] one winner native no duplicate
+PASS portal/native overlapping inserts [ 'portal', 'native' ] one winner native no duplicate
+PASS durable expiry fencing and new-review retry
+PASS 66-second synthetic vault stall: still processing, no duplicate
+PASS 12 PDF, 12000000 bytes, 24 pages, async status and replay, elapsed ms 68392
+✔ simultaneous confirmations in order ["Atlas One","  ＡTLAS    One "] (23.486627ms)
+✔ simultaneous confirmations in order ["  ＡTLAS    One ","Atlas One"] (1.64258ms)
+✔ list errors fail closed and an interrupted creation can be checked again (1.512585ms)
+✔ legacy room responses and invalid team responses (0.907184ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 71.983234
+PASS browser and MCP, IRG sign-in, explicit confirmation, folder retry, duplicate detection, invalid fields, mobile and desktop

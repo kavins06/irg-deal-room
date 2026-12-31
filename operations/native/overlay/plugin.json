@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "author": {
+    "name": "App developer"
+  },
+  "description": "Set up a private IRG project data room with a tailored folder structure. Review the plan and open it in Investor Relations.",
+  "name": "dev-edd0ecb72e3081919a9e4a5807325dc8",
+  "version": "1.2.0",
+  "extensions": {
+    "com.openai": {
+      "apps": "./.app.json",
+      "interface": {
+        "capabilities": [],
+        "category": "Other",
+        "defaultPrompt": null,
+        "developerName": "App developer",
+        "displayName": "IRG Data Rooms",
+        "longDescription": "Set up a private IRG project data room with a tailored folder structure. Review the plan and open it in Investor Relations.",
+        "shortDescription": "Set up a private IRG project data room with a tailored folder structure. Review the plan and open it in Investor Relations.",
+        "websiteURL": "https://irg-data-rooms.kaivns.chatgpt.site"
+      }
+    }
+  }
+}

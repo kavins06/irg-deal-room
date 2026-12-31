@@ -1,0 +1,97 @@
+{
+  "powered_land": {
+    "label": "Powered land",
+    "cover": "substation",
+    "folders": [
+      "Project overview",
+      "Site control and title",
+      "Surveys and environmental",
+      "Zoning and permits",
+      "Power and interconnection",
+      "Fiber, water and access",
+      "Commercial terms"
+    ],
+    "checks": [
+      "Show site control and any option deadlines.",
+      "Separate requested utility capacity from signed commitments.",
+      "Include the dated study or utility letter for each delivery milestone."
+    ]
+  },
+  "data_center": {
+    "label": "Data center",
+    "cover": "hall",
+    "folders": [
+      "Project overview",
+      "Site and entitlements",
+      "Utility and power",
+      "Design and engineering",
+      "Network and cooling",
+      "Construction schedule",
+      "Financials and contracts"
+    ],
+    "checks": [
+      "Separate facility power from critical IT load.",
+      "Confirm the phase and delivery date for each capacity figure.",
+      "Check redactions on tenant and utility contracts."
+    ]
+  },
+  "generation": {
+    "label": "Power generation",
+    "cover": "plant",
+    "folders": [
+      "Project overview",
+      "Site and permits",
+      "Generation equipment",
+      "Fuel and water",
+      "Grid interconnection",
+      "Operations and maintenance",
+      "Offtake and financials"
+    ],
+    "checks": [
+      "Identify rated and net output and the test conditions.",
+      "Include dated interconnection and fuel documentation.",
+      "Confirm sharing rights for offtake agreements."
+    ]
+  },
+  "equipment": {
+    "label": "Equipment sale",
+    "cover": "plant",
+    "folders": [
+      "Offering summary",
+      "Equipment list and serials",
+      "Specifications and drawings",
+      "Operating and service records",
+      "Inspections and testing",
+      "Photos and video",
+      "Logistics and commercial terms"
+    ],
+    "checks": [
+      "Match each unit’s serial number to its service history.",
+      "Confirm which pictures show the offered units.",
+      "Review condition reports, removal terms and custody before sharing."
+    ]
+  },
+  "general": {
+    "label": "General project",
+    "cover": "campus",
+    "folders": [
+      "Executive summary",
+      "Ownership and legal",
+      "Technical documents",
+      "Financials",
+      "Diligence and Q&A"
+    ],
+    "checks": [
+      "Use a dated summary and identify the source of key claims.",
+      "Check sharing rights and remove personal or confidential material."
+    ]
+  },
+  "blank": {
+    "label": "Blank room",
+    "cover": "hero",
+    "folders": [],
+    "checks": [
+      "Select the files you want to review with investors."
+    ]
+  }
+}

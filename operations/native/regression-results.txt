@@ -1,0 +1,35 @@
+✔ discovery, tool descriptions and per-user access (20.860844ms)
+✔ all six templates round trip through the IRG review link (3.65754ms)
+✔ custom folders retain the user's numeric labels and order (0.378118ms)
+✔ reject unsafe fields, invalid templates and invalid folder sets (1.963433ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 75.868626
+Built /srv/support-repos/equipment-data-room/operations/native/site/dist
+Artifact is valid ESM and exports default.fetch
+PASS model-visible arguments, identity, authorization, missing files, tampering, expiry and stale revision all blocked before downloads
+Private room c65261d2cfe2b46eb908fba2e created with 2 files. No access granted.
+PASS real Chrome click through mock host, app catalog, sandboxed previews, two matching private vaults and replay
+PASS scoped roster, accurate approval wording and portal eligibility across unsealed, superseding and equal-count revisions
+PASS separate app-only approval click, audit fields, cross-purpose, mutation, link, grant and replay checks
+PASS failed backup, orphan reconciliation, corrupt bytes, concurrency, namespace isolation. Direct receipt without simulated trusted interaction denied.
+PASS portal/native race and database uniqueness constraint
+PASS durable expiry fencing and new-review retry
+PASS 12 PDF, 12000000 bytes, 24 pages, async status and replay, elapsed ms 2296
+✔ two simultaneous confirmations create one private room per team (24.701682ms)
+✔ list errors fail closed and an interrupted creation can be checked again (1.534156ms)
+✔ legacy room responses and invalid team responses (1.337321ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 71.170159
+PASS browser and MCP, IRG sign-in, explicit confirmation, folder retry, duplicate detection, invalid fields, mobile and desktop
