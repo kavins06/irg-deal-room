@@ -348,13 +348,13 @@ export function reviewRoom({
 export const roomSetupCSS = `
 #ir-modal:has(#ir-setup){width:min(580px,94vw);max-height:94dvh}
 #ir-setup{display:grid;gap:13px;font-size:14px}
-#ir-modal #ir-setup label{font-weight:600;margin:0;min-width:0}
+#ir-modal #ir-setup label{font-weight:500;margin:0;min-width:0}
 #ir-modal #ir-setup small{display:inline;margin-left:5px}
 #ir-modal #ir-setup p{margin:0;overflow-wrap:anywhere}
 #ir-modal:has(#ir-setup) #problem:empty{display:none}
 #ir-setup .setup-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 #ir-setup [hidden]{display:none}
-#ir-setup textarea,#ir-setup select,#ir-setup input{display:block;background:var(--bg);border:1px solid var(--line);color:inherit;font:400 15px/1.5 Manrope,sans-serif;width:100%;margin:6px 0 0;padding:9px 12px;border-radius:7px}
+#ir-setup textarea,#ir-setup select,#ir-setup input{display:block;background:var(--panel);border:1px solid var(--field);color:inherit;font:400 15px/1.5 var(--font);width:100%;margin:6px 0 0;padding:9px 12px;border-radius:6px}
 #ir-setup textarea{resize:vertical}
 #ir-setup small,.setup-note,#setup-match{font-size:14px;color:var(--muted);font-weight:400;line-height:1.5}
 #ir-setup a{color:inherit;text-decoration:underline}

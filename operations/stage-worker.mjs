@@ -231,8 +231,7 @@ export default {
         ["hall.webp", "image/webp"],
         ["substation.webp", "image/webp"],
         ["frame6b.webp", "image/webp"],
-        ["newsreader-latin.woff2", "font/woff2"],
-        ["manrope-latin.woff2", "font/woff2"],
+        ["inter-tight-latin.woff2", "font/woff2"],
       ]).get(name);
       if (!type || req.method !== "GET")
         return new Response(null, { status: 404 });

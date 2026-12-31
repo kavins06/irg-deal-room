@@ -15,15 +15,14 @@ function login() {
   const $ = (id) => document.getElementById(id);
   $("app").innerHTML =
     `<main class="signin"><section class="signin-panel">${logo()}
- <div><div class="lock">${icon("lock-keyhole", 22)}</div>
- <h1 id="title">Admin sign in</h1><p id="help">Enter your work email to receive a one-time sign-in code.</p>
+ <div><h1 id="title">Admin sign in</h1><p id="help">Enter your work email to receive a one-time sign-in code.</p>
  <form id="auth"><label id="label" for="value">Email address</label>
  <input id="value" type="email" name="email" autocomplete="email" placeholder="you@company.com" maxlength="254" required>
  <button class="btn primary" id="submit">Send code ${icon("arrow-right", 18)}</button></form>
  <div id="choices" hidden><button id="back">Change email</button><button id="resend">Resend code</button></div>
  <p id="status" role="status" aria-live="polite"></p></div>
  <footer>${icon("shield-check", 16)} IRG Data &amp; Power · Administrator access</footer></section>
- <div class="panorama"><span>IRG DATA &amp; POWER</span><b>Deal room</b></div></main>`;
+ <div class="panorama"><div><b>Deal room</b><span>IRG Data &amp; Power</span></div><img src="/brand/hero.webp" alt=""></div></main>`;
   const input = $("value"),
     submit = $("submit"),
     status = $("status");
@@ -129,22 +128,64 @@ function login() {
   $("resend").onclick = () => send({ action: "send", email });
 }
 const sharedCSS = `
-@font-face{font-family:'IRG Display';src:url(/brand/newsreader-latin.woff2) format('woff2');font-weight:200 800;font-display:swap}
-@font-face{font-family:Manrope;src:url(/brand/manrope-latin.woff2) format('woff2');font-weight:200 800;font-display:swap}
-:root{--navy:#191a1c;--lime:#f3f4f5;color-scheme:dark;--ink:#f4f4f5;--muted:#acadb4;--line:#36373a;--panel:#1d1e20;--bg:#151517;--accent:#ececef;--soft:#303135;--danger:#ffa69b}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:500 14px/1.55 Manrope,system-ui,sans-serif;-webkit-font-smoothing:antialiased}button,input,select,textarea{color:inherit;font:inherit}button,a{touch-action:manipulation}button{background:none;border:0;cursor:pointer;padding:0}button:disabled{opacity:.55;cursor:default}a{color:inherit}svg{flex:none;vertical-align:middle}h1,h2,h3,p{margin:0}h1,h2,h3{letter-spacing:-.035em;line-height:1.23}h1{font-size:30px}h2{font-size:18px}p{color:var(--muted)}[hidden]{display:none!important}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #7db847;outline-offset:3px}
-.btn{display:inline-flex;justify-content:center;align-items:center;gap:8px;font-size:13px;font-weight:750;padding:0 15px;min-height:39px;border-radius:9px;border:1px solid var(--line);background:var(--panel);box-shadow:0 1px 2px #111a1410;white-space:nowrap;text-decoration:none;transition:background .15s,box-shadow .15s}
-.btn:hover{background:var(--bg);box-shadow:0 2px 5px #13211010}.btn.primary{background:var(--navy);color:white;border-color:transparent}.btn.primary:hover{background:#38393e}html[data-theme=dark] .btn.primary,.btn.lime{background:var(--lime);color:#17181b;border-color:transparent}.btn.lime:hover{background:#dddfe3}.btn.square{padding:0;width:39px}.card{border:1px solid var(--line);background:var(--panel);border-radius:16px;box-shadow:0 2px 4px #14241304;min-width:0}
-.signin{display:grid;grid-template-columns:46fr 54fr;min-height:100dvh;padding:16px;background:var(--panel)}.signin-panel{display:flex;flex-direction:column;justify-content:space-between;max-width:460px;width:100%;padding:44px 36px;margin:auto;height:100%;gap:55px}.signin .lock{background:var(--soft);color:var(--accent);padding:14px;width:fit-content;border-radius:14px;margin-bottom:22px}.signin h1{font-size:36px}.signin p{font-size:15px;margin:15px 0 30px}.signin footer{color:var(--muted);font-size:12px}.signin button{width:100%;min-height:50px;font-size:15px}.panorama{background:linear-gradient(transparent 30%,#090a0dde),url(/brand/hero.webp) center/cover;border-radius:20px;display:flex;flex-direction:column;justify-content:end;color:white;padding:9%;letter-spacing:.16em;font-weight:750}.panorama b{font-size:clamp(48px,6vw,100px);letter-spacing:-.065em;font-weight:600}@media(max-width:720px){.signin{display:flex;flex-direction:column-reverse}.panorama{min-height:24vh;padding:22px;font-size:11px}.signin-panel{flex:1;padding:32px 14px}.signin h1{font-size:30px}}
-.signin label{font-weight:700}.signin input{border:1px solid var(--line);padding:14px;width:100%;border-radius:9px;display:block;background:var(--bg);font-size:16px;margin:7px 0 16px}.signin input[name=code]{font:600 23px monospace;letter-spacing:.22em}.signin #choices{display:flex;justify-content:space-between}.signin #choices button{width:auto;font-size:13px;font-weight:700;color:var(--accent)}.signin #status{font-size:14px;color:var(--danger);margin:6px 0}.signin #status:empty{display:none}
-.signin h1,.panorama b{font-family:'IRG Display',Georgia,serif;font-weight:500;line-height:1.05;letter-spacing:-.035em}.signin h1{font-size:clamp(35px,3.5vw,50px)}.signin p{overflow-wrap:anywhere}.panorama span{color:#ffffff;font-size:12px;margin-bottom:18px}.signin input:focus{outline:2px solid var(--accent);outline-offset:2px}.signin input[name=code]{letter-spacing:.25em;text-align:center;font-variant-numeric:tabular-nums}.signin footer{display:flex;align-items:center;gap:8px}.signin-panel{gap:26px}.signin .lock{background:var(--navy);color:var(--lime)}
-@media(max-width:720px){.signin-panel{padding:15px 9px}.signin .lock{display:none}.panorama{min-height:20vh}.panorama span{margin-bottom:8px}.signin .irg-logo{width:76px}}
+@font-face{font-family:'Inter Tight';src:url(/brand/inter-tight-latin.woff2) format('woff2');font-weight:100 900;font-display:swap}
+:root{color-scheme:light;--ink:#181d26;--press:#0d1218;--muted:#555a64;--line:#dddddd;--field:#c7cad0;--panel:#ffffff;--bg:#f8fafc;--accent:#3d6b00;--lime:#76b900;--soft:#eff6e4;--forest:#0a2e0e;--danger:#aa2d00;--info:#254fad;--font:'Inter Tight',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--panel);color:var(--ink);font:400 14px/1.5 var(--font);letter-spacing:.01em;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{color:inherit;font:inherit}
+button,a{touch-action:manipulation}
+button{background:none;border:0;cursor:pointer;padding:0}
+button:disabled{opacity:.5;cursor:default}
+a{color:inherit}
+svg{flex:none;vertical-align:middle}
+b,strong{font-weight:500}
+small{font-size:13px}
+h1,h2,h3,p{margin:0}
+h1,h2,h3{line-height:1.3;text-wrap:balance}
+h1{font-size:32px;font-weight:400;line-height:1.2;letter-spacing:0}
+h2{font-size:18px;font-weight:500}
+h3{font-size:16px;font-weight:500}
+p{color:var(--muted)}
+::placeholder{color:#70757f;opacity:1}
+[hidden]{display:none!important}
+:is(button,a,input,select,textarea,summary):focus-visible{outline:2px solid #458fff;outline-offset:2px}
+.btn{display:inline-flex;justify-content:center;align-items:center;gap:8px;font-size:14px;font-weight:500;padding:0 16px;min-height:40px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);white-space:nowrap;text-decoration:none;transition:background .15s,border-color .15s}
+.btn:hover:not(:disabled){background:var(--bg);border-color:var(--field)}
+.btn.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn.primary:hover:not(:disabled){background:#2b313d;border-color:#2b313d}
+.btn.primary:active:not(:disabled){background:var(--press)}
+.btn.square{padding:0;width:40px}
+.card{border:1px solid var(--line);background:var(--panel);border-radius:12px;min-width:0}
+.signin{display:grid;grid-template-columns:46fr 54fr;min-height:100dvh;padding:16px}
+.signin-panel{display:flex;flex-direction:column;justify-content:space-between;gap:26px;max-width:440px;width:100%;padding:36px;margin:auto;height:100%}
+.signin h1{font-size:40px}
+.signin p{font-size:16px;margin:12px 0 32px;overflow-wrap:anywhere}
+.signin label{font-weight:500}
+.signin input{border:1px solid var(--field);padding:12px 16px;width:100%;height:48px;border-radius:6px;display:block;background:var(--panel);font-size:16px;margin:8px 0 16px}
+.signin input[name=code]{font-size:22px;font-weight:500;letter-spacing:.25em;text-align:center;font-variant-numeric:tabular-nums}
+.signin button{width:100%;min-height:48px;font-size:16px}
+.signin #choices{display:flex;justify-content:space-between;margin-top:8px}
+.signin #choices button{width:auto;font-size:14px;font-weight:500;color:var(--accent)}
+.signin #status{font-size:14px;color:var(--danger);margin:6px 0}
+.signin #status:empty{display:none}
+.signin footer{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.panorama{background:var(--forest);color:#fff;border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.panorama div{padding:48px}
+.panorama b{display:block;font-size:clamp(40px,5vw,72px);line-height:1.05;font-weight:400;letter-spacing:-.02em}
+.panorama span{display:block;font-size:18px;margin-top:12px}
+.panorama img{display:block;width:100%;flex:1;min-height:0;height:0;object-fit:cover}
+@media(max-width:720px){
+.signin{display:flex;flex-direction:column-reverse}
+.signin-panel{flex:1;padding:28px 8px 12px;max-width:none;justify-content:start;gap:36px}
+.signin footer{margin-top:auto}
+.signin h1{font-size:32px}
+.panorama{flex-direction:row;height:148px}
+.panorama div{padding:24px;flex:1;align-self:end}
+.panorama b{font-size:32px}
+.panorama span{font-size:14px;margin-top:4px}
+.panorama img{height:100%;flex:0 0 42%;width:42%}
+}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
-
-body{background:var(--panel)}
-.btn,.signin input{border-radius:6px}.card{border-radius:9px;box-shadow:none}
-.signin .lock{display:none}.signin h1{font:700 clamp(28px,2.7vw,36px)/1.2 Manrope,sans-serif}.signin .panorama{border-radius:6px}.signin input{background:var(--panel)}.signin #submit{min-height:46px}
-
 `;
 export function portalHTML(mode) {
   const nonce = crypto.randomUUID(),
@@ -164,7 +205,7 @@ export function portalHTML(mode) {
       ? "Admin sign in"
       : "Investor portal";
   return new Response(
-    `<!doctype html><html lang="en" data-theme="dark"><head><meta name="color-scheme" content="dark"><meta name="theme-color" content="#1d1e20"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · IRG Data &amp; Power</title><link rel="icon" href="/brand/favicon.svg"><link rel="preload" href="/brand/manrope-latin.woff2" as="font" type="font/woff2" crossorigin><style nonce="${nonce}">${sharedCSS}${css}</style></head><body><div id="app"></div><script nonce="${nonce}">(${shared})(${JSON.stringify(paths)},${JSON.stringify(mark)});${script}</script></body></html>`,
+    `<!doctype html><html lang="en"><head><meta name="color-scheme" content="light"><meta name="theme-color" content="#ffffff"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · IRG Data &amp; Power</title><link rel="icon" href="/brand/favicon.svg"><link rel="preload" href="/brand/inter-tight-latin.woff2" as="font" type="font/woff2" crossorigin><style nonce="${nonce}">${sharedCSS}${css}</style></head><body><div id="app"></div><script nonce="${nonce}">(${shared})(${JSON.stringify(paths)},${JSON.stringify(mark)});${script}</script></body></html>`,
     {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
