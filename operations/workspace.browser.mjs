@@ -170,7 +170,7 @@ try {
       return route.fulfill({ path: "brand/hero.webp" });
     if (req.method() !== "POST") return route.fulfill({ status: 404 });
     const action = req.postDataJSON().action;
-    if (["review", "invite", "publishNda"].includes(action)) sent.push(req.postDataJSON());
+    if (["review", "invite", "publishNda", "welcome"].includes(action)) sent.push(req.postDataJSON());
     if(action==="changeAdmin"){
       assert(superAdmin);
       const {email,room,operation}=req.postDataJSON();
@@ -219,6 +219,7 @@ try {
       review: { changed: 1 },
       invite: { message: "x" },
       publishNda: { revision: 2 },
+      welcome: {},
       activity: {events: [{...events[0], title:"Earlier activity"}], older:null},
       report: {
         older: "42",
@@ -278,6 +279,14 @@ try {
   superAdmin=true;
   await page.reload();
   await page.waitForSelector("#nda-edit");
+  await page.fill("#welcome [name=name]", "Renamed <b>room</b>");
+  await page.click("#welcome .btn.primary");
+  await page.waitForFunction(() => document.querySelector(".ir-switch span").textContent === "Renamed <b>room</b>");
+  assert.deepEqual([sent.at(-1).action, sent.at(-1).name], ["welcome", "Renamed <b>room</b>"]);
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/settings.png" });
+  await page.fill("#welcome [name=name]", rooms[0].name);
+  await page.click("#welcome .btn.primary");
+  await page.waitForFunction((name) => document.querySelector(".ir-switch span").textContent === name, rooms[0].name);
   await page.click("#nda-edit");
   const scan = process.env.SIGNATURE_TEST ? readFileSync(process.env.SIGNATURE_TEST) : Buffer.from((await page.evaluate(() => {
     const c = Object.assign(document.createElement("canvas"), { width: 200, height: 80 }), p = c.getContext("2d");

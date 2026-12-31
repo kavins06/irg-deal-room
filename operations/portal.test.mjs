@@ -30,7 +30,7 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await db.query(
     readFileSync(new URL("./workspace.sql", import.meta.url), "utf8"),
   );
-  await db.query(`ALTER TABLE "Dataroom" ADD COLUMN "createdAt" timestamp DEFAULT now();
+  await db.query(`ALTER TABLE "Dataroom" ADD COLUMN "createdAt" timestamp DEFAULT now(), ADD COLUMN "updatedAt" timestamp DEFAULT now();
  ALTER TABLE "Document" ADD COLUMN "createdAt" timestamp DEFAULT now(), ADD COLUMN "updatedAt" timestamp DEFAULT now();
  ALTER TABLE "DocumentVersion" ADD COLUMN "createdAt" timestamp DEFAULT now(), ADD COLUMN "versionNumber" int, ADD COLUMN "numPages" int;
  INSERT INTO "DocumentVersion" ("documentId","isPrimary",file,"versionNumber","numPages") VALUES ('d',true,'t/d/doc.pdf',2,1),('d',false,'t/d/first.pdf',1,1)`);
@@ -61,6 +61,7 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   const receipts = await earlier();
   await db.query(readFileSync(new URL("./deal-nda.sql",import.meta.url),"utf8"));
   assert.deepEqual(await earlier(), receipts);
+  await db.query(readFileSync(new URL("./rename-room.sql",import.meta.url),"utf8"));
   await db.query("set role irg_portal");
   async function seed(sql,params){
     await db.query("RESET ROLE");
@@ -745,7 +746,40 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await call("view", { doc: "e" }, 428);
   await call("nda", {}, 428, false, true);
   await call("map", { doc: map }, 428, false, true);
+  // Renaming: the usual name rules, no duplicates, and nobody signs for a name they did not see.
+  const look = { welcome: "", cover: "hero" };
+  const rename = (room, name, status) => admin("welcome", { room, name, ...look }, status);
+  for (const bad of ["", "   ", "x".repeat(91), "a\u202eb", 7]) await rename("b", bad, 400);
+  await rename("b", " \uff21 ", 409);
+  await rename("x", "Mine", 403);
+  const draft = await call("agreement");
+  const signature = { version: draft.version, digest: draft.digest, date: draft.date, viewed: draft.viewed,
+    signer: "Demo Investor", title: "Partner", organization: "Demo", address: "1 Test Street", agree: true, signature: png };
+  await rename("b", "  Project   Five ");
+  assert.equal((await call("rooms")).rooms.find((r) => r.id === "b").name, "Project Five");
+  await call("sign", signature, 409);
+  const seen = await call("agreement");
+  assert.equal(seen.name, "Project Five");
+  sealing = async () => { await rename("b", "Project Six"); };
+  await call("sign", { ...signature, digest: seen.digest }, 409);
+  sealing = null;
+  await call("list", {}, 428);
   await agree();
+  await rename("b", "Project Seven");
+  await call("list");
+  assert.equal((await call("rooms")).rooms.find((r) => r.id === "b").signed, true);
+  const kept = (await db.query("SELECT deal,terms FROM investor.nda_signatures WHERE room='b' AND email=$1", [email])).rows;
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].deal, "Project Six");
+  assert.match(kept[0].terms, /on Project Six\./);
+  await admin("welcome", { room: "b", ...look });
+  assert.equal((await call("rooms")).rooms.find((r) => r.id === "b").name, "Project Seven");
+  assert.equal((await admin("adminAccess", { room: "b" })).history.filter((h) => h.operation === "renamed")[0].target, "Project Six → Project Seven");
+  await db.query("SAVEPOINT s");
+  await assert.rejects(db.query(`UPDATE "Dataroom" SET name='x'`), /permission denied/);
+  await db.query("ROLLBACK TO s");
+  assert.equal((await db.query("SELECT investor.rename_room('b','b',gen_random_uuid(),'Other') r")).rows[0].r, "denied");
+  console.log("PASS rename: name rules, duplicates, permissions, unsigned investors review again, signed NDAs keep their name");
   await call("map", { doc: map }, 403, false, true);
   assert.deepEqual((await call("list")).files.map((f) => f.id), ["e"]);
   await call("view", { doc: "d" }, 403);

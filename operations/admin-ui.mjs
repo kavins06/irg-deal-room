@@ -970,7 +970,7 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
     return canvas.toDataURL("image/png");
   }
   function settings(root) {
-    root.innerHTML = `<section class="card ir-settings"><h2>Investor experience</h2><p>Choose a cover and welcome message for this room. If you share an interactive map (.html) in Documents, investors see it at the top of the room after they sign the NDA. The room list keeps the cover.</p><form id="welcome"><div class="wd-preview" style="--photo:url(${photo(current)})">${safe(current.name)}</div><div class="wd-covers">${covers.map((c) => `<label title="${c}"><input type="radio" name="cover" value="${c}" aria-label="${c}" ${(current.cover || "hero") === c ? "checked" : ""}><img alt="" src="/brand/${c}.webp"></label>`).join("")}</div><label>Welcome message<textarea maxlength="220" rows="4" placeholder="Welcome to your data room.">${safe(current.welcome)}</textarea></label><button class="btn primary">Save changes</button></form></section><section class="card ir-settings"><h2>Room access</h2><p>Invitation only · Email verification · Two-hour sessions</p>${button("investors", "Manage access", "users")}</section><section class="card ir-settings"><h2>Workspace</h2><p>IRG Data &amp; Power · ${external ? "Invitation only" : "Private staging"}</p><a class="btn" href="https://github.com/kavins06/irg-deal-room" target="_blank" rel="noopener">Source code (AGPL) ${icon("external-link", 15)}</a></section>`;
+    root.innerHTML = `<section class="card ir-settings"><h2>Investor experience</h2><p>Choose the name, cover and welcome message for this room. If you share an interactive map (.html) in Documents, investors see it at the top of the room after they sign the NDA. The room list keeps the cover.</p><form id="welcome"><label>Room name<input name="name" maxlength="90" required value="${safe(current.name)}"><small>Investors see the new name right away. NDAs already signed keep the name they were signed with.</small></label><div class="wd-preview" style="--photo:url(${photo(current)})">${safe(current.name)}</div><div class="wd-covers">${covers.map((c) => `<label title="${c}"><input type="radio" name="cover" value="${c}" aria-label="${c}" ${(current.cover || "hero") === c ? "checked" : ""}><img alt="" src="/brand/${c}.webp"></label>`).join("")}</div><label>Welcome message<textarea maxlength="220" rows="4" placeholder="Welcome to your data room.">${safe(current.welcome)}</textarea></label><button class="btn primary">Save changes</button></form></section><section class="card ir-settings"><h2>Room access</h2><p>Invitation only · Email verification · Two-hour sessions</p>${button("investors", "Manage access", "users")}</section><section class="card ir-settings"><h2>Workspace</h2><p>IRG Data &amp; Power · ${external ? "Invitation only" : "Private staging"}</p><a class="btn" href="https://github.com/kavins06/irg-deal-room" target="_blank" rel="noopener">Source code (AGPL) ${icon("external-link", 15)}</a></section>`;
     root.className = "wd-settings";
     const nda = report.nda,
       room = current.id;
@@ -1008,20 +1008,25 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
           toast("Updated NDA for all workspace rooms.");
         });
       };
-    $("#welcome").onchange = () =>
+    $("#welcome").onchange = () => {
+      $(".wd-preview").textContent = $("#welcome").elements.name.value;
       $(".wd-preview").style.setProperty(
         "--photo",
         "url(" + photo({ cover: $("#welcome").elements.cover.value }) + ")",
       );
+    };
     $("#welcome").onsubmit = async (e) => {
       e.preventDefault();
       try {
         const welcome = $("#welcome textarea").value;
-        const cover = e.currentTarget.elements.cover.value,
-          room = current;
-        await api("welcome", { room: room.id, welcome, cover });
-        Object.assign(room, { welcome, cover });
-        toast("Room appearance saved.");
+        const { cover: { value: cover }, name: { value } } = e.currentTarget.elements,
+          room = current,
+          renamed = value !== room.name,
+          name = renamed ? value.trim().replace(/\s+/g, " ") : value;
+        await api("welcome", { room: room.id, welcome, cover, name: renamed ? name : undefined });
+        Object.assign(room, { welcome, cover, name });
+        if (renamed && room === current && tab === "settings") await render();
+        toast("Room settings saved.");
       } catch (e) {
         toast(e.message);
       }
@@ -1370,9 +1375,10 @@ export const adminCSS = `
 #ir-modal>.ir-row{margin-bottom:12px}
 #ir-modal p,.ir-settings p{margin:8px 0 16px}
 #ir-modal small{color:var(--muted);display:block;font-size:13px}
+.ir-settings label small{color:var(--muted);display:block;font-size:13px;font-weight:400;margin:6px 0 18px}
 #ir-modal label,.ir-settings label,#ir-modal legend{display:block;font-weight:500}
 #ir-modal label:not(.ir-find),.ir-settings label{margin:18px 0 6px}
-#ir-modal :is(input:not([type=radio],[type=checkbox]),textarea),.ir-settings textarea{border:1px solid var(--field);background:var(--panel);padding:10px 14px;border-radius:6px;width:100%;display:block;margin-top:6px;min-width:0;min-height:44px;font-weight:400}
+#ir-modal :is(input:not([type=radio],[type=checkbox]),textarea),.ir-settings :is(textarea,[name=name]){border:1px solid var(--field);background:var(--panel);padding:10px 14px;border-radius:6px;width:100%;display:block;margin-top:6px;min-width:0;min-height:44px;font-weight:400}
 .ir-settings textarea{resize:vertical}
 .ir-settings .btn.primary,#ir-form>.btn{margin-top:20px}
 #ir-form>.btn{width:100%;min-height:44px}
