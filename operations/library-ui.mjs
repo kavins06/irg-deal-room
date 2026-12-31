@@ -1,3 +1,88 @@
+// Browser-side PDF work: open originals and render the page images investors see.
+export function pdfTools({ team, room, api }) {
+  const store = "/irg-dealroom-staging-files/";
+  const fileURL = (f) => {
+    const parts = f.file.split("/");
+    if (
+      parts.length !== 3 ||
+      parts[0] !== team ||
+      parts.some((p) => !p || p === "." || p === "..") ||
+      !/\.pdf$/i.test(f.file)
+    )
+      throw Error("Invalid document location.");
+    return store + parts.map(encodeURIComponent).join("/");
+  };
+  async function readPDF(bytes) {
+    const pdf = await import("/access?asset=pdf.min.mjs");
+    pdf.GlobalWorkerOptions.workerSrc = "/access?asset=pdf.worker.min.mjs";
+    const task = pdf.getDocument({
+      data: bytes,
+      isEvalSupported: false,
+      enableXfa: false,
+      useWasm: false,
+    });
+    try {
+      const doc = await task.promise;
+      return { doc, close: () => task.destroy() };
+    } catch {
+      await task.destroy();
+      throw Error("Use a valid PDF without a password.");
+    }
+  }
+  async function original(f) {
+    const r = await fetch(fileURL(f));
+    if (!r.ok) throw Error("Could not open this PDF.");
+    return readPDF(await r.arrayBuffer());
+  }
+  async function renderPage(doc, index, canvas, rotation = 0) {
+    const page = await doc.getPage(index);
+    const size = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({
+      scale: Math.min(1600 / size.width, 2250 / size.height),
+      rotation: (page.rotate + rotation) % 360,
+    });
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    try {
+      await page.render({ canvas, viewport }).promise;
+    } finally {
+      page.cleanup();
+    }
+  }
+  async function sharePDF(f, say) {
+    const pdf = await original(f);
+    try {
+      const total = pdf.doc.numPages;
+      if (total > 200) throw Error("Previews are limited to 200 pages.");
+      const { revision: rev } = await api("beginPreview", { room, doc: f.id, file: f.file, pages: total });
+      const send = async (page, blob) => {
+        const response = await fetch(
+          "/access?" + new URLSearchParams({ action: "page", doc: f.id, rev, page, room }),
+          { method: "POST", body: blob },
+        );
+        if (!response.ok) throw Error("Page upload failed. The file is still private.");
+      };
+      // Upload six pages at a time. Each page costs a full authorization round trip.
+      for (let first = 1; first <= total; first += 6) {
+        const sending = [];
+        for (let page = first; page < first + 6 && page <= total; page++) {
+          say(f.name + " · Page " + page + " of " + total);
+          const canvas = document.createElement("canvas");
+          await renderPage(pdf.doc, page, canvas);
+          const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+          if (!blob) throw Error("Unable to render this page.");
+          sending.push([page, blob]);
+        }
+        await Promise.all(sending.map(([page, blob]) => send(page, blob)));
+      }
+      await api("publish", { room, doc: f.id, rev, page: total });
+    } finally {
+      await pdf.close();
+    }
+  }
+  return { fileURL, readPDF, original, renderPage, sharePDF };
+}
+
 export function libraryClient({
   root,
   room,
@@ -9,11 +94,12 @@ export function libraryClient({
   safe,
   icon,
   openDoc,
-
+  pdf: { fileURL, readPDF, original, renderPage, sharePDF },
+  share,
+  hide,
 }) {
   const base = "/api/teams/" + encodeURIComponent(team),
     endpoint = base + "/datarooms/" + encodeURIComponent(room);
-  const store = "/irg-dealroom-staging-files/";
   const memo = "irg.library." + room;
   const selected = new Set();
   const viewKey = "irg.library.layout";
@@ -57,19 +143,20 @@ export function libraryClient({
     <div class="lib-bar"><label class="lib-search">${icon("search", 17)}<input data-lib="search" type="search" placeholder="Search this room" aria-label="Search this room"></label>
     ${button("create", "New folder", "folder-plus")}${button("upload", "Upload PDF", "upload", "primary")}</div>
     <input type="file" data-lib="file" hidden multiple accept="application/pdf,.pdf">
-    <button type="button" class="lib-drop" data-lib="drop"><span>${icon("upload", 21)}</span><span><b>Drop PDFs here or <u>browse files</u></b><small>Up to 50 MB and 200 pages each · Private until published</small></span></button>
+    <button type="button" class="lib-drop" data-lib="drop"><span>${icon("upload", 21)}</span><span><b>Drop PDFs here or <u>browse files</u></b><small>Up to 50 MB and 200 pages each</small></span></button>
+    <label class="lib-auto"><input type="checkbox" data-lib="auto"> Share with investors as soon as they upload</label>
     <div data-lib="status" role="status"></div>
     <div class="lib-controls">
       <div data-lib="crumbs" class="lib-crumbs"></div>
       <div class="lib-settings">
-        <select aria-label="Visibility" data-lib="visibility"><option value="">All files</option><option value="public">Published</option><option value="draft">Drafts</option></select>
+        <select aria-label="Visibility" data-lib="visibility"><option value="">All files</option><option value="public">Shared</option><option value="draft">Private</option></select>
         <select aria-label="Sort documents" data-lib="order"><option value="name">Name A–Z</option><option value="date">Last updated</option><option value="views">Most viewed</option></select>
         <div class="lib-switch" role="group" aria-label="Layout">${button("rows", "List view", "list", "square")}${button("tiles", "Grid view", "layout-grid", "square")}</div>
       </div>
     </div>
     <div class="lib-selection" data-lib="selection" hidden>
       <label><input type="checkbox" data-lib="all" aria-label="Select all visible documents"><span data-lib="total" aria-live="polite"></span></label>
-      ${button("bulkMove", "Move", "folder-input")}${button("bulkPublish", "Publish drafts", "send", "primary")}${button("clear", "Clear selection", "x", "square")}
+      ${button("bulkMove", "Move", "folder-input")}${button("bulkPublish", "Share", "send", "primary")}${button("bulkHide", "Make private", "lock-keyhole")}${button("clear", "Clear selection", "x", "square")}
     </div>
     <div class="card lib-list" data-lib="list"></div>
     <dialog data-lib="modal" aria-labelledby="lib-title"></dialog>
@@ -93,6 +180,7 @@ export function libraryClient({
       ? count + " selected"
       : visible.length + (visible.length === 1 ? " document" : " documents");
     pick("bulkPublish").hidden = !chosen().some((f) => !f.pages);
+    pick("bulkHide").hidden = !chosen().some((f) => f.pages);
     pick("bulkMove").hidden = !count || chosen().some((f) => !links.has(f.id));
     pick("clear").hidden = !count;
     panel.querySelectorAll("[data-idx]").forEach((row) => {
@@ -120,18 +208,8 @@ export function libraryClient({
   };
   pick("bulkMove").onclick = () => moveFiles(chosen());
   pick("bulkPublish").onclick = () =>
-    publishFiles(chosen().filter((f) => !f.pages));
-  const fileURL = (f) => {
-    const parts = f.file.split("/");
-    if (
-      parts.length !== 3 ||
-      parts[0] !== team ||
-      parts.some((p) => !p || p === "." || p === "..") ||
-      !/\.pdf$/i.test(f.file)
-    )
-      throw Error("Invalid document location.");
-    return store + parts.map(encodeURIComponent).join("/");
-  };
+    share(chosen().filter((f) => !f.pages));
+  pick("bulkHide").onclick = () => hide(chosen().filter((f) => f.pages));
   async function request(path, data, method = "POST") {
     const res = await fetch(
       path,
@@ -263,9 +341,9 @@ export function libraryClient({
           <input type="checkbox" aria-label="Select ${safe(f.name)}" data-lib="check${i}">
           <button type="button" class="lib-doc" data-lib="view${i}"><span class="lib-kind pdf">${icon("file-text", grid ? 38 : 20)}</span><span class="lib-name">${safe(f.name)}<small>${safe(metadata)}</small></span></button>
           <span class="lib-views">${icon("eye", 14)} ${views} ${views === 1 ? "view" : "views"}</span>
-        <span class="lib-state ${f.pages ? "live" : ""}">${f.pages ? icon("check", 13) + " Published" : "Draft"}</span>
+        <span class="lib-state ${f.pages ? "live" : ""}">${f.pages ? icon("check", 13) + " Shared" : "Private"}</span>
         <div class="lib-actions">${button("preview" + i, "Preview", "eye", "square")}${button("versions" + i, "Version history", "history", "square")}${links.has(f.id) ? button("move" + i, "Move to folder", "folder-input", "square") : ""}
-        ${!f.pages ? button("publish" + i, "Publish", "send") : ""}</div></div>`;
+        ${f.pages ? button("publish" + i, "Make private", "lock-keyhole") : button("publish" + i, "Share", "send")}</div></div>`;
       })
       .join("");
     panel.innerHTML =
@@ -297,7 +375,7 @@ export function libraryClient({
         run(() => preview(f));
       const move = pick("move" + i);
       if (move) move.onclick = () => moveFiles([f]);
-      if (!f.pages) pick("publish" + i).onclick = () => publishFiles([f]);
+      pick("publish" + i).onclick = () => (f.pages ? hide : share)([f]);
     });
     syncSelection();
   }
@@ -435,43 +513,6 @@ export function libraryClient({
       },
     );
   }
-  async function readPDF(bytes) {
-    const pdf = await import("/access?asset=pdf.min.mjs");
-    pdf.GlobalWorkerOptions.workerSrc = "/access?asset=pdf.worker.min.mjs";
-    const task = pdf.getDocument({
-      data: bytes,
-      isEvalSupported: false,
-      enableXfa: false,
-      useWasm: false,
-    });
-    try {
-      const doc = await task.promise;
-      return { doc, close: () => task.destroy() };
-    } catch {
-      await task.destroy();
-      throw Error("Use a valid PDF without a password.");
-    }
-  }
-  async function original(f) {
-    const r = await fetch(fileURL(f));
-    if (!r.ok) throw Error("Could not open this PDF.");
-    return readPDF(await r.arrayBuffer());
-  }
-  async function renderPage(doc, index, canvas, rotation = 0) {
-    const page = await doc.getPage(index);
-    const size = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({
-      scale: Math.min(1600 / size.width, 2250 / size.height),
-      rotation: (page.rotate + rotation) % 360,
-    });
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    try {
-      await page.render({ canvas, viewport }).promise;
-    } finally {
-      page.cleanup();
-    }
-  }
   async function preview(f, historyVisible = false) {
     const records = versions(f),
       current = records.find((v) => v.file === f.file);
@@ -508,7 +549,7 @@ export function libraryClient({
           <canvas data-lib="canvas" hidden></canvas>
         </div>
         <aside data-lib="historyPane" class="lib-history">
-          <h3>Version history</h3><p>Viewing an earlier version does not change the published PDF.</p>
+          <h3>Version history</h3><p>Viewing an earlier version does not change the shared PDF.</p>
           ${records.map((v, i) => `<button data-lib="version${i}" type="button"><span>${number(v)} ${v.file === f.file ? "<em>Current</em>" : ""}</span><small>${safe([calendar(v.created), v.pages ? Number(v.pages) + (Number(v.pages) === 1 ? " page" : " pages") : ""].filter(Boolean).join(" · "))}</small></button>`).join("")}
         </aside>
       </div>`,
@@ -620,70 +661,6 @@ export function libraryClient({
     setHistory(historyVisible);
     await change(current);
   }
-  function publishFiles(files) {
-    if (!files.length || files.some((f) => f.pages)) return;
-    modal(
-      "Publish to this room?",
-      "<p>All investors with active room access can view these drafts. Only investors with download permission can get the original PDFs.</p>" +
-        summary(files),
-      files.length === 1
-        ? "Publish document"
-        : "Publish " + files.length + " drafts",
-      async () => {
-        const failures = await processFiles(
-          files,
-          "Publishing",
-          async (f, note) => {
-            const pdf = await original(f);
-            try {
-              const {revision:rev} = await api("beginPreview",{room,doc:f.id,file:f.file,pages:pdf.doc.numPages});
-              if (pdf.doc.numPages > 200)
-                throw Error("Previews are limited to 200 pages.");
-              for (let page = 1; page <= pdf.doc.numPages; page++) {
-                say(note + " · Page " + page + " of " + pdf.doc.numPages + "…");
-                const canvas = document.createElement("canvas");
-                await renderPage(pdf.doc, page, canvas);
-                const blob = await new Promise((resolve) =>
-                  canvas.toBlob(resolve, "image/jpeg", 0.9),
-                );
-                if (!blob) throw Error("Unable to render this page.");
-                const response = await fetch(
-                  "/access?" +
-                    new URLSearchParams({
-                      action: "page",
-                      doc: f.id,
-                      rev,
-                      page,
-                      room,
-                    }),
-                  { method: "POST", body: blob },
-                );
-                if (!response.ok)
-                  throw Error(
-                    "Page upload failed. The document remains private.",
-                  );
-              }
-              await api("publish", {
-                room,
-                doc: f.id,
-                rev,
-                page: pdf.doc.numPages,
-              });
-            } finally {
-              await pdf.close();
-            }
-          },
-        );
-        if (library.isConnected) {
-          say("");
-          if (failures.length !== files.length) await refresh();
-          const msg = message(files, failures, "published");
-          if (failures.length === files.length) say(msg);
-          else toast(msg);
-        }
-      },
-    );
-  }
   async function upload(file, destination) {
     if (!/\.pdf$/i.test(file.name) || !file.size || file.size > 50000000)
       throw Error("Choose a PDF up to 50 MB.");
@@ -695,19 +672,26 @@ export function libraryClient({
       const params=new URLSearchParams({name:file.name,pages:String(numPages),folder:destination?.id||""});
       const result=await fetch(endpoint+"/upload-pdf?"+params,{method:"POST",headers:{"Content-Type":"application/pdf"},body:file});
       if(!result.ok)throw Error("Upload not confirmed. Check this room before retrying.");
-      return;
+      const { id, file: key } = await result.json();
+      return { id, name: file.name, file: key };
     }
   function batch(files) {
     if (!files.length || busy || !ready) return;
-    const destination = folder;
+    const destination = folder,
+      auto = pick("auto").checked;
     run(async () => {
-      let complete = 0;
+      let complete = 0,
+        shared = 0;
       const errors = [];
       for (const file of files) {
         say("Uploading " + file.name + " to " + label(destination) + "…");
         try {
-          await upload(file, destination);
+          const saved = await upload(file, destination);
           complete++;
+          if (auto) {
+            await sharePDF(saved, (note) => say("Sharing " + note + " · Keep this tab open"));
+            shared++;
+          }
         } catch (e) {
           errors.push(file.name + " — " + e.message);
         }
@@ -722,7 +706,8 @@ export function libraryClient({
         " of " +
         files.length +
         " uploaded" +
-        (errors.length ? " · " + errors[0] : " as drafts");
+        (auto ? ", " + shared + " shared with investors" : ". Private until you share them") +
+        (errors.length ? " · " + errors[0] : "");
       if (complete) toast(result);
       else say(result);
     });
@@ -781,6 +766,7 @@ export const libraryCSS = `
 .irg-library :is(.lib-bar,.lib-search,.lib-drop,.lib-row,.lib-doc,.lib-actions,.lib-head,.lib-buttons,.lib-pages,.lib-crumbs){display:flex;align-items:center;gap:10px}
 .irg-library .lib-bar{flex-wrap:wrap}
 .irg-library .lib-search{flex:1;max-width:340px;margin-right:auto;min-width:170px;padding:0 13px;height:39px;border:1px solid var(--line);border-radius:10px;color:var(--muted);background:var(--panel)}
+.lib-auto{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;cursor:pointer}
 .lib-search:focus-within{outline:2px solid var(--accent)}
 .irg-library .lib-search input{padding:0;box-shadow:none;outline:none;min-width:0;width:100%;font-size:14px;background:transparent;color:var(--ink);border:none}
 .irg-library button.lib-drop{justify-content:center;padding:24px 14px;border:1px dashed color-mix(in srgb,var(--accent) 46%,var(--line));background:color-mix(in srgb,var(--soft) 50%,var(--panel));width:100%;border-radius:15px;gap:15px;font-size:14px}

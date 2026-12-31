@@ -92,7 +92,7 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage();
-  const errors = [], playback = [];
+  const errors = [], playback = [], sent = [];
   const terms = process.env.NDA_TEST
     ? readFileSync(process.env.NDA_TEST, "utf8")
     : "Test terms for investor access.";
@@ -149,6 +149,7 @@ try {
       return route.fulfill({ path: "brand/hero.webp" });
     if (req.method() !== "POST") return route.fulfill({ status: 404 });
     const action = req.postDataJSON().action;
+    if (["review", "invite"].includes(action)) sent.push(req.postDataJSON());
     if(action==="changeAdmin"){
       assert(superAdmin);
       const {email,room,operation}=req.postDataJSON();
@@ -187,7 +188,8 @@ try {
       logout: {},
       adminAccess:{admins:[{email:"other@example.org",assigned,enabled:true}],history:[]},
       rooms: { rooms, superAdmin, recipient: "admin@example.org", external: true },
-      review: {},
+      review: { changed: 1 },
+      invite: { message: "x" },
       activity: {events: [{...events[0], title:"Earlier activity"}], older:null},
       report: {
         older: "42",
@@ -253,6 +255,22 @@ try {
   assert(await page.isChecked('[name=access][value=read]'));
   assert.equal(await page.locator('[name=pdfs]').count(),files.length);
   assert.equal(await page.locator('[name=pdfs]:checked').count(),0);
+  assert(await page.isChecked('[name=scope][value=all]'));
+  assert(await page.isHidden('#scope-some'));
+  await page.fill('[name=email]','new@example.org');
+  await page.click('#ir-form .btn.primary');
+  await page.waitForSelector("dialog[open]", { state: "hidden" });
+  assert.equal(sent.at(-1).all,true);
+  assert.equal(sent.at(-1).pdfs,undefined);
+  await page.click(".ir-main [data-act=invite]");
+  await page.check('[name=scope][value=some]');
+  await page.locator('[name=pdfs]').first().check();
+  await page.fill('[name=email]','new@example.org');
+  await page.click('#ir-form .btn.primary');
+  await page.waitForSelector("dialog[open]", { state: "hidden" });
+  assert.equal(sent.at(-1).all,undefined);
+  assert.equal(sent.at(-1).pdfs.length,1);
+  console.log("PASS whole-room invitation by default, specific files on request");
   console.log("PASS owner-only admin controls, confirmation, default view only, PDFs unselected");
   for (const width of [1440, 1024, 390, 320]) {
     await page.emulateMedia({colorScheme:width>400?'light':'dark'})
@@ -339,8 +357,14 @@ try {
         await page.click("#im-next");
         assert.equal(await page.inputValue("#im-page"), "2");
         await page.click("#im-action");
-        await page.click("#im-yes");
+        await page.click("#share-yes");
         await page.waitForSelector("dialog[open]", { state: "hidden" });
+        await page.check("#im-all");
+        await page.click("#im-share");
+        await page.click("#share-yes");
+        await page.waitForSelector("dialog[open]", { state: "hidden" });
+        const { docs, approved } = sent.at(-1);
+        assert.deepEqual([docs, approved], [["src-1"], true]);
         await page.click("#im-native");
         await page.waitForSelector("[data-lib=search]");
       }

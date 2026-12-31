@@ -53,6 +53,7 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await db.query(readFileSync(new URL("./nda.sql", import.meta.url), "utf8"));
   await db.query('CREATE TABLE "Link"(id text)');
   await db.query(readFileSync(new URL("./runtime-privileges.sql",import.meta.url),"utf8"));
+  await db.query(readFileSync(new URL("./share-all.sql",import.meta.url),"utf8"));
   await db.query("set role irg_portal");
   async function seed(sql,params){
     await db.query("RESET ROLE");
@@ -557,8 +558,8 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await age();
   await admin("invite", { ...params, folders: ["GT1"] }, 400);
   for (const x of assets.slice(0, 2))
-    await admin("review", { room: "a", doc: x.id, approved: true });
-  await admin("review", { room: "a", doc: video, approved: true });
+    await admin("review", { room: "a", docs: [x.id], approved: true });
+  await admin("review", { room: "a", docs: [video], approved: true });
   const chosenIds=assets.slice(0,2).filter(a=>a.folder==="GT1").map(a=>a.id).concat(video);
   await admin("invite", { ...params, folders: ["GT1", "Video"], imports:[video], downloads: false },409);
   await admin("invite", { ...params, folders: ["GT1", "Video"], imports:chosenIds, downloads: false });
@@ -591,18 +592,18 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   assert.equal((await db.query("SELECT seconds FROM investor.events WHERE id=$1",[played.event])).rows[0].seconds,5);
   await call("download", { doc: video }, 403, false, true);
   await call("stream", { doc, event: open.event }, 403, false, true);
-  await admin("review", { room: "a", doc: video, approved: false });
+  await admin("review", { room: "a", docs: [video], approved: false });
   await stream(played.event, 403);
   console.log("PASS view-only video, download denial, event binding and withdrawal");
-  await admin("review", { room: "a", doc, approved: false });
+  await admin("review", { room: "a", docs: [doc], approved: false });
   await call("page", { doc, event: open.event, page: 1 }, 403, false, true);
-  await admin("review", { room: "a", doc, approved: true });
+  await admin("review", { room: "a", docs: [doc], approved: true });
   await call("view", { doc }, 403);
   console.log(
     "PASS private import, folder permissions, view-only, isolation, withdrawal, no automatic re-grant",
   );
 
-  await admin("review", { room: "a", doc: video, approved: true });
+  await admin("review", { room: "a", docs: [video], approved: true });
   await age();
   await admin("invite", { ...params, folders: ["Video"],imports:[video] });
   const ticket = mail.split("#")[1].slice(0, 64);
@@ -614,6 +615,39 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await stream(replay.event, 200);
   await call("download", { doc: video }, 200, false, true);
   console.log("PASS explicit video download permission and session isolation");
+  // The invitation above picked specific files. Sharing more must not widen it.
+  await admin("review", { room: "a", docs: assets.map((a) => a.id), approved: true });
+  const listed = async () => (await call("list")).files.map((f) => f.id).sort();
+  assert.deepEqual(await listed(), ["d", video].sort());
+  await call("view", { doc: assets[2].id }, 403);
+  // A whole-room invitation sees every shared file, and follows later changes both ways.
+  await age();
+  await admin("invite", { ...params, all: true }, 400);
+  await admin("invite", { room: "a", email, expires, downloads: false, all: true });
+  const whole = mail.split("#")[1].slice(0, 64);
+  await call("code", { ticket: whole });
+  await call("verify", { ticket: whole, code: mail.match(/\d{8}/)[0] });
+  await call("list", {}, 428);
+  await agree();
+  assert.deepEqual(await listed(), ["d", ...assets.map((a) => a.id)].sort());
+  await call("view", { doc: "e" }, 403);
+  assert.equal((await admin("review", { room: "a", docs: [assets[1].id, assets[2].id], approved: false })).changed, 2);
+  await call("view", { doc: assets[2].id }, 403);
+  assert.deepEqual(await listed(), ["d", ...assets.filter((a, i) => i !== 1 && i !== 2).map((a) => a.id)].sort());
+  await admin("review", { room: "a", docs: [assets[2].id], approved: true });
+  await call("view", { doc: assets[2].id });
+  await admin("review", { room: "b", docs: [assets[2].id], approved: false }, 404);
+  await admin("review", { room: "a", docs: [], approved: true }, 400);
+  await admin("unpublish", { room: "a", docs: ["e"] }, 404);
+  await admin("unpublish", { room: "x", docs: ["d"] }, 403);
+  await admin("unpublish", { room: "a", docs: ["d"] });
+  await call("view", { doc: "d" }, 403);
+  assert.equal((await db.query("SELECT count(*)::int n FROM investor.previews WHERE room='b'")).rows[0].n, 1);
+  const again = await admin("beginPreview", { room: "a", doc: "d", file: "t/d/doc.pdf", pages: 1 });
+  await admin("publish", { room: "a", doc: "d", rev: again.revision, page: 1 });
+  await call("view", { doc: "d" });
+  assert.equal((await admin("report", { room: "a" })).people.find((p) => !p.revoked).all_files, true);
+  console.log("PASS bulk share and private, whole-room invitations, specific-file invitations stay fixed");
   const grant = (await admin("report", {room:"a"})).people.find(p=>!p.revoked);
   await seed(`INSERT INTO investor.events(grant_id,kind,at,title)
     SELECT $1,'View',now()-interval '4 days','History '||n FROM generate_series(1,503) n`, [grant.id]);

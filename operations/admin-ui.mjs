@@ -1,4 +1,4 @@
-export function adminClient(library, insights, reviewRoom, templates) {
+export function adminClient(library, insights, reviewRoom, templates, pdfTools) {
   const { icon, logo } = window;
   const $ = (s) => document.querySelector(s),
     app = $("#app");
@@ -50,6 +50,7 @@ export function adminClient(library, insights, reviewRoom, templates) {
     report,
     seq = 0,
     timer,
+    docView = {},
     collapsed = false;
   const toast = (txt) => {
     const bar = $("#toast");
@@ -103,15 +104,132 @@ export function adminClient(library, insights, reviewRoom, templates) {
     };
   }
 
+  const plural = (n, word = "file") => n + " " + word + (n === 1 ? "" : "s");
+  const isImport = (f) => f.id.startsWith("src-");
+  const isShared = (f) => (isImport(f) ? f.approved : !!f.pages);
+  function audience() {
+    const active = report.people.filter((p) => ["Invited", "Verified"].includes(state(p)));
+    const emails = (rows) => new Set(rows.map((p) => p.email)).size;
+    return { full: emails(active.filter((p) => p.all_files)), limited: emails(active.filter((p) => !p.all_files)) };
+  }
+  // One confirmation covers the whole batch. work() reports progress and returns failure messages.
+  function confirmFiles(files, { title, text, extra = "", yes, work }) {
+    dialog(
+      title,
+      `<p>${text}</p>${extra}<details><summary>${plural(files.length)}</summary><ul class="im-names">${files.map((f) => `<li>${safe(f.name)}</li>`).join("")}</ul></details><p id="share-progress" role="status"></p><button class="btn primary" id="share-yes">${yes}</button>`,
+    );
+    const m = modal(),
+      page = $("#ir-root").firstElementChild;
+    $("#share-yes").onclick = async (e) => {
+      e.target.hidden = true;
+      m.querySelector("[data-act=close]").hidden = true;
+      m.oncancel = (event) => event.preventDefault();
+      const say = (note) => {
+        const line = $("#share-progress");
+        if (line) line.textContent = note;
+      };
+      say("Working…");
+      let result;
+      try {
+        result = await work(say);
+      } catch (err) {
+        result = { done: 0, errors: [err.message] };
+      }
+      m.oncancel = null;
+      if (!page.isConnected) return;
+      const { done, errors } = result;
+      if (done) await render();
+      if (errors.length)
+        dialog(
+          "Some files were not changed",
+          errors.map((x) => `<p>${safe(x)}</p>`).join(""),
+        );
+      else toast(result.message);
+    };
+  }
+  async function inBatch(files, pdfWork, importWork, say) {
+    const imports = files.filter(isImport),
+      pdfs = files.filter((f) => !isImport(f)),
+      errors = [];
+    let done = 0;
+    if (imports.length)
+      try {
+        done += (await importWork(imports.map((f) => f.id))).changed;
+      } catch (err) {
+        errors.push("Dropbox files: " + err.message);
+      }
+    for (const [i, f] of pdfs.entries())
+      try {
+        await pdfWork(f, (note) => say(`${i + 1} of ${pdfs.length} · ${note}. Keep this tab open until it finishes.`));
+        done++;
+      } catch (err) {
+        errors.push(f.name + ": " + err.message);
+      }
+    return { done, errors };
+  }
+  function shareFiles(files) {
+    if (!files.length) return;
+    const room = current.id,
+      pdf = pdfTools({ team: current.teamId, room, api }),
+      { full, limited } = audience(),
+      flagged = files.filter((f) => f.caution);
+    confirmFiles(files, {
+      title: "Share " + plural(files.length) + "?",
+      text:
+        (full
+          ? `${plural(full, "investor")} with access to this whole room can open ${files.length === 1 ? "it" : "them"} right away.`
+          : "No investor has access to this whole room yet. Anyone you invite to it will see " + (files.length === 1 ? "it." : "them.")) +
+        (limited ? ` ${plural(limited, "investor")} invited to specific files only will not.` : ""),
+      extra: flagged.length
+        ? `<label class="im-scope"><input type="checkbox" id="share-flagged"><span>Include ${plural(flagged.length, "flagged file")}. ${flagged.length === 1 ? "It has" : "They have"} a warning from import, so check before sharing.</span></label>`
+        : "",
+      yes: "Share now",
+      work: async (say) => {
+        const go = $("#share-flagged")?.checked === false ? files.filter((f) => !f.caution) : files;
+        if (!go.length) throw Error("Only flagged files were selected. Tick the box to include them.");
+        const result = await inBatch(
+          go,
+          (f, note) => pdf.sharePDF(f, note),
+          (docs) => api("review", { room, docs, approved: true }),
+          say,
+        );
+        return { ...result, message: plural(result.done) + " shared with investors." };
+      },
+    });
+  }
+  function hideFiles(files) {
+    if (!files.length) return;
+    const room = current.id;
+    confirmFiles(files, {
+      title: "Make " + plural(files.length) + " private?",
+      text: "Investors lose access right away. Copies they already downloaded cannot be recalled. Anyone invited to specific files only will need a new invitation to see them again.",
+      yes: "Make private",
+      work: async (say) => {
+        const result = await inBatch(
+          files,
+          (f) => api("unpublish", { room, docs: [f.id] }),
+          (docs) => api("review", { room, docs, approved: false }),
+          say,
+        );
+        return { ...result, message: plural(result.done) + " now private." };
+      },
+    });
+  }
   function documentsPage(root, jump) {
     const room = current.id,
-      items = report.imports || [];
+      items = report.imports || [],
+      everything = [...items, ...report.files],
+      hidden = everything.filter((f) => !isShared(f)),
+      { full, limited } = audience();
+    if (docView.room !== room) docView = { room };
     const query = (id, mode, page = 1) =>
       "/access?" +
       new URLSearchParams({ room, doc: id, mode, page, action: "source" });
-    root.innerHTML = `<div class="im-nav"><button id="im-source">Dropbox (${items.length})</button><button id="im-native">PDF uploads (${report.files.length})</button><button id="im-key">${icon("plus", 15)} Import from Dropbox</button></div><div id="im-panel"></div>`;
+    root.innerHTML = `<section class="im-share"><div><b>${everything.length - hidden.length} of ${plural(everything.length)} shared</b><p>${full ? plural(full, "investor") + (full === 1 ? " sees" : " see") + " every shared file" : "No investor has access to the whole room yet"}${limited ? " · " + limited + " limited to specific files" : ""}</p></div>${hidden.length ? `<button class="btn primary" id="share-all">${icon("send", 16)} Share ${hidden.length > 1 ? "all " : ""}${plural(hidden.length, "private file")}</button>` : ""}</section><div class="im-nav"><button id="im-source">Dropbox (${items.length})</button><button id="im-native">PDF uploads (${report.files.length})</button><button id="im-key">${icon("plus", 15)} Import from Dropbox</button></div><div id="im-panel"></div>`;
+    if (hidden.length) $("#share-all").onclick = () => shareFiles(hidden);
     const panel = $("#im-panel");
     function pick(s) {
+      docView.tab = s;
       for (const id of ["source", "native"])
         $("#im-" + id).setAttribute("aria-pressed", id === s);
     }
@@ -128,13 +246,16 @@ export function adminClient(library, insights, reviewRoom, templates) {
         toast,
         safe,
         icon,
+        pdf: pdfTools({ team: current.teamId, room, api }),
+        share: shareFiles,
+        hide: hideFiles,
       });
       jump = null;
     };
     $("#im-key").onclick = () => {
       dialog(
         "Import from Dropbox",
-        `<p>Import into <b>${safe(current.name)}</b>. New files stay private until reviewed and included in an invitation.</p><p>Run the IRG import utility with your Dropbox folder path. The key permits uploads to this room for one hour. It cannot read files or send invitations.</p><button class="btn primary" id="im-start">Create upload key</button><div id="im-secret"></div>`,
+        `<p>Import into <b>${safe(current.name)}</b>. New files stay private until you share them.</p><p>Run the IRG import utility with your Dropbox folder path. The key permits uploads to this room for one hour. It cannot read files or send invitations.</p><button class="btn primary" id="im-start">Create upload key</button><div id="im-secret"></div>`,
       );
       $("#im-start").onclick = async (e) => {
         const target = $("#im-secret");
@@ -168,15 +289,30 @@ export function adminClient(library, insights, reviewRoom, templates) {
       pick("source");
       const folders = [...new Set(items.map((x) => x.folder))];
       const count = items.reduce((sum, x) => sum + x.sources.length, 0);
-      panel.innerHTML = `<div class="im-bar"><div><b>${items.length} distinct files</b> · ${count} source paths<p id="im-status"></p></div><div><input type="search" id="im-search" placeholder="Find a file or folder" aria-label="Find imported file"><select id="im-state" aria-label="Review status"><option>All files</option><option>Private</option><option>Flagged</option><option>Approved</option><option>Photos and videos</option></select></div></div><div class="im-index"><nav id="im-folders" aria-label="Imported folders"></nav><div id="im-files"></div></div>`;
-      let filter = "";
+      panel.innerHTML = `<div class="im-bar"><div><b>${items.length} distinct files</b> · ${count} source paths<p id="im-status"></p></div><div><input type="search" id="im-search" placeholder="Find a file or folder" aria-label="Find imported file"><select id="im-state" aria-label="Review status"><option>All files</option><option>Private</option><option>Flagged</option><option>Shared</option><option>Photos and videos</option></select></div></div><div class="im-pick"><label><input type="checkbox" id="im-all"> <span id="im-count"></span></label><button class="btn primary" id="im-share">${icon("send", 16)} Share</button><button class="btn" id="im-hide">${icon("lock-keyhole", 16)} Make private</button></div><div class="im-index"><nav id="im-folders" aria-label="Imported folders"></nav><div id="im-files"></div></div>`;
+      let filter = folders.includes(docView.folder) ? docView.folder : "",
+        hits = [];
+      const picked = new Set();
+      const chosen = (shared) => hits.filter((f) => picked.has(f.id) && !!f.approved === shared);
+      function sync() {
+        const n = hits.filter((f) => picked.has(f.id)).length;
+        $("#im-all").checked = !!n && n === hits.length;
+        $("#im-all").indeterminate = !!n && n < hits.length;
+        $("#im-count").textContent = n ? n + " selected" : "Select all " + plural(hits.length);
+        $("#im-share").hidden = !chosen(false).length;
+        $("#im-hide").hidden = !chosen(true).length;
+        for (const box of panel.querySelectorAll("[data-pick]")) box.checked = picked.has(box.dataset.pick);
+      }
+      $("#im-all").onchange = (e) => {
+        picked.clear();
+        if (e.target.checked) hits.forEach((f) => picked.add(f.id));
+        sync();
+      };
+      $("#im-share").onclick = () => shareFiles(chosen(false));
+      $("#im-hide").onclick = () => hideFiles(chosen(true));
       function draw() {
         const approved = items.filter((x) => x.approved).length;
-        $("#im-status").textContent =
-          approved +
-          " approved for new invitations · " +
-          (items.length - approved) +
-          " private";
+        $("#im-status").textContent = approved + " shared · " + (items.length - approved) + " private";
         const q = $("#im-search").value.trim().toLowerCase(),
           state = $("#im-state").selectedIndex;
         const matches = items.filter(
@@ -200,17 +336,17 @@ export function adminClient(library, insights, reviewRoom, templates) {
         $("#im-folders").onclick = (e) => {
           const btn = e.target.closest("[data-folderkey]");
           if (btn) {
-            filter = keys[+btn.dataset.folderkey];
+            docView.folder = filter = keys[+btn.dataset.folderkey];
             draw();
           }
         };
-        const hits = matches.filter((f) => !filter || f.folder === filter);
+        hits = matches.filter((f) => !filter || f.folder === filter);
         $("#im-files").className = state === 4 ? "im-gallery" : "";
         $("#im-files").innerHTML =
           hits
             .map(
               (f) =>
-                `<button class="im-file" data-im="${safe(f.id)}"><img alt="" loading="lazy" src="${safe(query(f.id, "page"))}"><span><small>${safe(f.folder)}</small><b>${safe(f.name)}</b><small>${f.kind.toUpperCase()} · ${(f.bytes / 1000000).toFixed(2)} MB ${f.pages > 1 ? "· " + f.pages + " pages" : ""} ${f.sources.length > 1 ? "· " + f.sources.length + " source paths" : ""}</small></span><span>${f.approved ? "Approved" : f.caution ? "Flagged · Private" : "Private"}</span></button>`,
+                `<div class="im-row"><input type="checkbox" data-pick="${safe(f.id)}" aria-label="Select ${safe(f.name)}"><button class="im-file" data-im="${safe(f.id)}"><img alt="" loading="lazy" src="${safe(query(f.id, "page"))}"><span><small>${safe(f.folder)}</small><b>${safe(f.name)}</b><small>${f.kind.toUpperCase()} · ${(f.bytes / 1000000).toFixed(2)} MB ${f.pages > 1 ? "· " + f.pages + " pages" : ""} ${f.sources.length > 1 ? "· " + f.sources.length + " source paths" : ""}</small></span><span>${f.approved ? "Shared" : f.caution ? "Flagged · Private" : "Private"}</span></button></div>`,
             )
             .join("") ||
           '<p class="ir-empty">No files match this selection.</p>';
@@ -218,15 +354,23 @@ export function adminClient(library, insights, reviewRoom, templates) {
           const btn = e.target.closest("[data-im]");
           if (btn) preview(items.find((f) => f.id === btn.dataset.im));
         };
+        $("#im-files").onchange = (e) => {
+          const id = e.target.dataset.pick;
+          if (e.target.checked) picked.add(id);
+          else picked.delete(id);
+          sync();
+        };
+        for (const id of picked) if (!hits.some((f) => f.id === id)) picked.delete(id);
+        sync();
       }
       function preview(f) {
         dialog(
           safe(f.name),
           `<div class="im-reader"><div><div class="im-tools"><button id="im-back" aria-label="Previous page">${icon("chevron-left")}</button><input id="im-page" type="number" value="1" min="1" max="${f.pages}" aria-label="Preview page"> / ${f.pages} <button id="im-next" aria-label="Next page">${icon("chevron-right")}</button><button id="im-zoom">Zoom</button></div><div id="im-content"></div></div>
- <aside><b>${safe(f.folder)}</b><p>${f.approved ? "Approved for new invitations" : "Private · Administrators only"}</p>${f.caution ? `<p class="ir-note">${safe(f.caution)}</p>` : ""}
+ <aside><b>${safe(f.folder)}</b><p>${f.approved ? "Shared with investors" : "Private · Administrators only"}</p>${f.caution ? `<p class="ir-note">${safe(f.caution)}</p>` : ""}
  <label>Version<select id="im-version">${f.history.map((h, i) => `<option value="${i}">${i === 0 ? "Current · " : ""}${date(h.created)}</option>`).join("")}</select></label>
  <a class="btn" id="im-save">Download original</a><details><summary>Dropbox source paths (${f.sources.length})</summary>${f.sources.map((y) => `<p>${safe(y.path)}</p>`).join("")}<small>Current SHA-256<br>${safe(f.sha)}</small></details>
- <button class="btn" id="im-action">${f.approved ? "Withdraw file" : "Review for release"}</button><div id="im-confirm"></div></aside></div>`,
+ <button class="btn" id="im-action">${f.approved ? "Make private" : "Share"}</button></aside></div>`,
         );
         const page = $("#im-page"),
           version = $("#im-version"),
@@ -243,7 +387,6 @@ export function adminClient(library, insights, reviewRoom, templates) {
           $(".im-tools").hidden = video;
           $("#im-save").href = query(id, "download");
           $("#im-action").hidden = id !== f.id;
-          $("#im-confirm").replaceChildren();
           view.innerHTML = video
             ? `<video controls playsinline src="${safe(query(id, "stream"))}"></video>`
             : `<img alt="Page ${page.value}" src="${safe(query(id, "page", page.value))}">`;
@@ -263,29 +406,7 @@ export function adminClient(library, insights, reviewRoom, templates) {
           show();
         };
         $("#im-zoom").onclick = () => view.classList.toggle("zoom");
-        $("#im-action").onclick = () => {
-          $("#im-confirm").innerHTML =
-            `<p>${f.approved ? "Remove this file from all investor invitations immediately?" : "Approve this file for selection in future invitations? Review the original, including hidden data and signatures, before sharing."}</p><button class="btn primary" id="im-yes">${f.approved ? "Confirm withdrawal" : "Confirm approval"}</button>`;
-          $("#im-yes").onclick = async (e) => {
-            e.target.disabled = true;
-            try {
-              await api("review", { room, doc: f.id, approved: !f.approved });
-              f.approved = !f.approved;
-              if (panel.isConnected) {
-                modal().close();
-                draw();
-                toast(
-                  f.approved
-                    ? "Approved. No invitations sent."
-                    : "Access withdrawn.",
-                );
-              }
-            } catch (err) {
-              e.target.disabled = false;
-              toast(err.message);
-            }
-          };
-        };
+        $("#im-action").onclick = () => (f.approved ? hideFiles : shareFiles)([f]);
         modal().addEventListener("close", () => view.replaceChildren(), {
           once: true,
         });
@@ -301,7 +422,7 @@ export function adminClient(library, insights, reviewRoom, templates) {
     if (!external) {
       $(".im-nav").hidden = true;
       $("#im-native").click();
-    } else if (jump ? jump.startsWith("src-") : items.length) imported();
+    } else if (jump ? jump.startsWith("src-") : items.length && docView.tab !== "native") imported();
     else $("#im-native").click();
   }
 
@@ -320,30 +441,39 @@ export function adminClient(library, insights, reviewRoom, templates) {
     const pdfs=(report?.files||[]).filter(f=>f.pages&&f.revision);
     if (!pdfs.length && !approved.length) {
       dialog(
-        "This room is private",
-        `<p>Open Documents and approve files before inviting investors. Approval alone does not grant access.</p>${button("documents", "Review documents", "folder")}`,
+        "Nothing is shared yet",
+        `<p>Share at least one file in this room, then invite investors.</p>${button("documents", "Go to documents", "folder")}`,
       );
       return;
     }
 
     dialog(
       "Invite investor",
-      `<p>Share published documents in <b>${safe(current.name)}</b>. A new invitation replaces this investor’s previous access to the room.</p>
+      `<p>Give access to <b>${safe(current.name)}</b>. A new invitation replaces this investor’s previous access to the room.</p>
  <form id="ir-form"><label>Email address<input name="email" type="email" maxlength="254" value="${safe(external ? previous : recipient)}" placeholder="investor@company.com" required ${external ? "autofocus" : "readonly"}></label><small>${external ? "Only this mailbox can verify access. Check the address before sending." : "Staging is restricted to the test address."}</small>
  <fieldset><legend>Room permissions</legend><label class="ir-choice"><input type="radio" name="access" value="read" checked required>${icon("eye")} View only</label><label class="ir-choice"><input type="radio" name="access" value="download" required>${icon("download")} View and download</label><small>View only includes video playback. Viewers can still record or save streamed video.</small></fieldset>
- ${pdfs.length ? `<fieldset><legend>Published PDFs</legend><p>Only the selected versions will be shared.</p>${pdfs.map(f=>`<label class="im-scope"><input type="checkbox" name="pdfs" value="${safe(f.id+"@"+f.revision)}"><span>${safe(f.name)}</span></label>`).join("")}</fieldset>`:""}
- ${paths.length ? `<fieldset><legend>Imported folders</legend><p>Select each folder to share. Only currently approved files in the selected folders are included.</p>${paths.map((path) => `<label class="im-scope"><input type="checkbox" name="folders" value="${safe(path)}"><span>${safe(path)} (${approved.filter((x) => x.folder === path).length})</span></label>`).join("")}</fieldset>` : ""}
+ <fieldset><legend>Files</legend><label class="ir-choice"><input type="radio" name="scope" value="all" checked>${icon("folder-open")} Everything shared in this room</label><small>${plural(pdfs.length + approved.length)} now, plus anything you share later.</small><label class="ir-choice"><input type="radio" name="scope" value="some">${icon("file-text")} Only specific files</label></fieldset>
+ <div id="scope-some" hidden>${pdfs.length ? `<fieldset><legend>Shared PDFs</legend><p>Only the selected versions will be shared.</p>${pdfs.map(f=>`<label class="im-scope"><input type="checkbox" name="pdfs" value="${safe(f.id+"@"+f.revision)}"><span>${safe(f.name)}</span></label>`).join("")}</fieldset>`:""}
+ ${paths.length ? `<fieldset><legend>Imported folders</legend><p>Select each folder to share. Only files shared now in the selected folders are included.</p>${paths.map((path) => `<label class="im-scope"><input type="checkbox" name="folders" value="${safe(path)}"><span>${safe(path)} (${approved.filter((x) => x.folder === path).length})</span></label>`).join("")}</fieldset>` : ""}</div>
  <label>Expires in your local time<input type="datetime-local" required name="expiry"></label><small>Choose a time within 90 days.</small>
  <button class="btn primary">${icon("send", 16)} Send invitation</button></form>`,
     );
+    // Thirty days unless changed. datetime-local needs local time without a zone.
+    const until = new Date(Date.now() + 30 * 86400000);
+    $("#ir-form [name=expiry]").value = new Date(until - until.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    for (const choice of $("#ir-form").elements.scope)
+      choice.onchange = () => ($("#scope-some").hidden = choice.value === "all");
     submit(async () => {
-      const f = new FormData($("#ir-form"));
+      const f = new FormData($("#ir-form")),
+        all = f.get("scope") === "all";
       const email = String(f.get("email")).trim();
       await api("invite", {
         room: roomId,
-        folders:f.getAll("folders"),
-        imports:approved.filter(x=>f.getAll("folders").includes(x.folder)).map(x=>x.id),
-        pdfs:f.getAll("pdfs"),
+        ...(all ? { all } : {
+          folders:f.getAll("folders"),
+          imports:approved.filter(x=>f.getAll("folders").includes(x.folder)).map(x=>x.id),
+          pdfs:f.getAll("pdfs"),
+        }),
         downloads: f.get("access") === "download",
         expires: new Date(f.get("expiry")).toISOString(),
         email,
@@ -461,7 +591,7 @@ export function adminClient(library, insights, reviewRoom, templates) {
    )
    .join(
      "",
-   )}</div><div class="ir-note">${state(p)} · ${p.downloads ? "View and download" : "View only"}<br>Expires ${date(p.expires)}<br>Last active ${date(p.last)}<br>${p.views} views · ${p.downloads_count} downloads${p.folders?.length ? `<br>Imported folders<br>${p.folders.map(safe).join("<br>")}` : ""}</div>
+   )}</div><div class="ir-note">${state(p)} · ${p.downloads ? "View and download" : "View only"} · ${p.all_files ? "Everything shared in this room" : "Specific files only"}<br>Expires ${date(p.expires)}<br>Last active ${date(p.last)}<br>${p.views} views · ${p.downloads_count} downloads${p.folders?.length ? `<br>Imported folders<br>${p.folders.map(safe).join("<br>")}` : ""}</div>
  <div class="ir-row">${button("invite", "Reinvite", "mail")}${active ? button("revoke", "Revoke access", "ban", "ir-danger") : ""}</div>
  <h3>NDA acceptance history</h3>${receipts.map((a, i) => `<button class="wd-item" data-receipt="${i}"><b>${safe(a.signer)} · v${a.revision}</b><small>${date(a.accepted)}</small>${icon("download", 15)}</button>`).join("") || "<p>No acceptance recorded.</p>"}
  <h3>Activity</h3><div data-history></div>`,
@@ -1102,7 +1232,8 @@ export const adminCSS = `
 .im-bar{justify-content:space-between;margin:22px 0}.im-bar input,.im-bar select,.im-reader input,.im-reader select{border:1px solid var(--line);padding:9px;background:var(--panel);border-radius:4px;max-width:100%}
 .im-index{display:grid;grid-template-columns:minmax(190px,24%) minmax(0,1fr);gap:28px}.im-index nav{max-height:68vh;overflow:auto;position:sticky;top:15px}.im-index nav button{width:100%;display:flex;text-align:left;justify-content:space-between;gap:7px;padding:10px;font-size:12px;overflow-wrap:anywhere;border-left:2px solid transparent}.im-index nav [aria-pressed=true]{font-weight:750;background:var(--bg);border-left-color:var(--ink)}
 .im-file{display:flex;align-items:center;text-align:left;gap:16px;width:100%;padding:14px 4px;border-bottom:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}.im-file small,.im-bar p{color:var(--muted);font-size:12px}.im-file b{display:block;margin:4px 0}.im-file img{width:52px;height:66px;object-fit:contain;background:var(--bg);border:1px solid var(--line)}.im-file>span:last-child{margin-left:auto;font-size:12px;white-space:nowrap}.im-file:hover,.im-index nav button:hover{background:var(--bg)}
-.im-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(215px,100%),1fr));gap:16px}.im-gallery .im-file{display:block}.im-gallery img{width:100%;height:148px;object-fit:cover}.im-gallery span{display:block}
+.im-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(215px,100%),1fr));gap:16px}.im-row{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line)}.im-row .im-file{border:0;flex:1;min-width:0}.im-row input,.im-pick input{width:17px;height:17px;margin:0;flex:none;accent-color:var(--accent);cursor:pointer}.im-pick,.im-share{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.im-pick{margin-bottom:14px;min-height:39px;font-size:13px}.im-pick label{display:flex;align-items:center;gap:12px;font-weight:650;margin-right:auto;cursor:pointer}.im-share{justify-content:space-between;border:1px solid var(--line);border-radius:9px;padding:16px 18px;margin-bottom:20px}#im-panel>.irg-library{margin-top:20px}.im-share p{font-size:13px;margin-top:3px}.im-names{max-height:30dvh;overflow:auto;padding-left:18px;font-size:13px;overflow-wrap:anywhere}#ir-modal details+p:empty{display:none}#ir-modal details{font-size:13px;margin-bottom:16px}#ir-modal summary{cursor:pointer}
+.im-gallery .im-row{position:relative;display:block}.im-gallery .im-row input{position:absolute;left:10px;top:22px}.im-gallery .im-file{display:block}.im-gallery img{width:100%;height:148px;object-fit:cover}.im-gallery span{display:block}
 #ir-modal:has(.im-reader){width:min(96vw,1420px);max-height:96dvh}#ir-modal:has(.im-reader) h2{overflow-wrap:anywhere;font-size:17px}.im-reader{display:grid;grid-template-columns:minmax(0,1fr) 268px;gap:18px}.im-reader aside{font-size:13px;overflow-wrap:anywhere;max-height:74vh;overflow:auto}.im-reader aside>*{display:block;margin:12px 0}.im-reader select{display:block;width:100%;margin:5px 0}.im-reader summary{cursor:pointer}.im-tools{justify-content:center;gap:9px;margin-bottom:9px}.im-tools input{width:80px;padding:4px}#im-content{background:var(--bg);height:68vh;overflow:auto;text-align:center}#im-content img{max-width:100%;max-height:100%}#im-content.zoom img{max-width:none;max-height:none}#im-content video{width:100%;height:100%}.im-nav[hidden],.im-tools[hidden],.im-reader [hidden]{display:none!important}
 #ir-modal .im-scope{display:flex;align-items:start;gap:8px;font-weight:500;overflow-wrap:anywhere}#ir-modal .im-scope input[type=checkbox]{width:16px;min-width:16px;margin:3px 0}
 @media(max-width:800px){.im-index,.im-reader{grid-template-columns:minmax(0,1fr);gap:12px}.im-index nav{position:static;max-height:150px}.im-file{flex-wrap:wrap;gap:8px}.im-file>span:nth-child(2){flex:1;min-width:130px}.im-file>span:last-child{white-space:normal}.im-bar input,.im-bar select{width:100%}.im-nav{gap:10px;font-size:12px}.im-nav button:last-child{margin:0}.im-reader aside{max-height:none}#im-content{height:43vh}.im-gallery .im-file{display:block}}
