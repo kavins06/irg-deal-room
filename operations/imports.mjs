@@ -1,4 +1,3 @@
-import { managed } from "./room-access.mjs";
 // Every key is room-scoped, immutable and checksum-validated by R2.
 const hex = /^[a-f0-9]{64}$/;
 const allowed = ["pdf", "docx", "xlsx", "jpg", "jpeg", "png", "mp4"];
@@ -14,28 +13,21 @@ export const catalog =
  (SELECT json_agg(json_build_object('id','src-'||v.id,'created',b.sealed,'sha',v.sha,'name',v.name,'pages',v.pages) ORDER BY b.created DESC) FROM investor.assets v JOIN investor.imports b ON v.job=b.id WHERE v.room=a.room AND v.source_id=a.source_id AND b.sealed IS NOT NULL) history` +
   latest +
   " ORDER BY a.folder,a.name";
-export async function ingest(req, env, query, hash, authorized) {
+export async function ingest(req, env, query, hash) {
   try {
     const key = req.headers.get("X-IRG-Import");
     check(hex.test(key), 403);
     const q = (sql, ...args) => query(env, sql, args);
     const [job] = await q(
-      "SELECT id,room,operator FROM investor.imports WHERE secret=$1 AND expires>now() AND sealed IS NULL",
+      "SELECT id,room FROM investor.imports WHERE secret=$1 AND expires>now() AND sealed IS NULL",
       await hash(key),
     );
-    check(job && authorized?.includes(job.operator),403);
-    check((await q("SELECT r.id"+managed+" AND r.id=$3",job.operator,job.operator===authorized[0],job.room)).length===1,403);
+    check(job, 403);
     const len = Number(req.headers.get("Content-Length"));
     check(len > 0 && len <= 90000000, 413);
     const url = new URL(req.url),
       sha = url.searchParams.get("sha");
-    check(!env.VAULT_BACKUP && env.REPLICA?.fetch,503);
-    const ensure=async(sha,size)=>{
-      const result=await env.REPLICA.fetch(new Request("https://replica.invalid/ensure",{
-        method:"POST",body:JSON.stringify({room:job.room,sha,size})
-      }));
-      check(result.status===204,409);
-    };
+    const buckets = [env.VAULT, env.VAULT_BACKUP];
     if (req.method === "PUT") {
       check(hex.test(sha));
       const name = job.room + "/" + sha;
@@ -45,14 +37,31 @@ export async function ingest(req, env, query, hash, authorized) {
           sha256: sha,
           onlyIf: { etagDoesNotMatch: "*" },
         });
-      await ensure(sha,len);
+      const copy = await env.VAULT_BACKUP.head(name);
+      if (!copy) {
+        const obj = await env.VAULT.get(name);
+        check(obj?.size === len);
+        await env.VAULT_BACKUP.put(name, obj.body, {
+          sha256: sha,
+          onlyIf: { etagDoesNotMatch: "*" },
+        });
+      }
+      await Promise.all(
+        buckets.map(async (bucket) => {
+          const obj = await bucket.head(name);
+          check(
+            obj?.size === len && obj.checksums.toJSON().sha256 === sha,
+            409,
+          );
+        }),
+      );
       return Response.json({ sha });
     }
     check(req.method === "POST" && len < 300000);
     const x = await req.json();
     if (x.seal) {
       const rows = await q(
-        `UPDATE investor.imports j SET sealed=now() WHERE id=$1 AND sealed IS NULL AND expires>clock_timestamp() AND (SELECT count(*) FROM investor.assets WHERE job=j.id)=$2 AND $2>0 RETURNING id`,
+        `UPDATE investor.imports j SET sealed=now() WHERE id=$1 AND sealed IS NULL AND (SELECT count(*) FROM investor.assets WHERE job=j.id)=$2 AND $2>0 RETURNING id`,
         job.id,
         x.seal,
       );
@@ -88,7 +97,8 @@ export async function ingest(req, env, query, hash, authorized) {
     check(count <= 5000 && text(x.caution || "-"));
     for (const [digest, size] of objects) {
       check(hex.test(digest) && Number.isInteger(size));
-      await ensure(digest,size);
+      for (const bucket of buckets)
+        check((await bucket.head(job.room + "/" + digest))?.size === size, 409);
     }
     const [row] = await q(
       `INSERT INTO investor.assets(job,room,source_id,sha,name,folder,kind,bytes,pages,packs,sources,caution)

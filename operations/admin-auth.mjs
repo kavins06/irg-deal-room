@@ -63,14 +63,7 @@ export async function exchange(room, origin, secret, email) {
   return cookie;
 }
 // Invoked on the private Durable Object. Transactions serialize concurrent guesses and redemption.
-export async function authenticate(
-  store,
-  env,
-  body,
-  entry,
-  establish,
-  enrollment,
-) {
+export async function authenticate(store, env, body, entry, establish) {
   const now = Date.now();
   if (body.action === "send") {
     const challenge = random();
@@ -81,8 +74,6 @@ export async function authenticate(
       (entry !== "live" && email !== owner)
     )
       return { challenge };
-    const stamp = await enrollment(email);
-    if (!stamp) return { challenge };
     const sentKey = "sent:" + email;
     const code = String(
       crypto.getRandomValues(new Uint32Array(1))[0] % 100000000,
@@ -96,7 +87,6 @@ export async function authenticate(
       await tx.put(sentKey, [...times, now]);
       await tx.put("otp:" + email, {
         entry,
-        stamp,
         challenge,
         proof,
         until: now + 600000,
@@ -119,7 +109,7 @@ export async function authenticate(
   const proof = await hash(
     env.SESSION_SECRET + ":" + body.challenge + ":" + body.code,
   );
-  const verified = await store.transaction(async (tx) => {
+  const email = await store.transaction(async (tx) => {
     // Resolve the mailbox from the challenge, never from the verification body.
     const pendingByKey = await tx.get(
       administrators.map((address) => "otp:" + address),
@@ -142,12 +132,10 @@ export async function authenticate(
       return false;
     }
     await tx.delete(key);
-    return { email: key.slice(4), stamp: pending.stamp };
+    return key.slice(4);
   });
-  if (!verified?.stamp || !administrators.includes(verified.email)) return {};
-  const { email, stamp } = verified;
-  if ((await enrollment(email)) !== stamp) return {};
-  const cookie = await establish(email, stamp);
+  if (!administrators.includes(email)) return {};
+  const cookie = await establish(email);
   const token = random(),
     key = await hash(entry + ":" + token);
   await store.transaction(async (tx) => {

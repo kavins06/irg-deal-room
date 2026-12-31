@@ -1,4 +1,3 @@
-import { active, assigned, member, managed, identity, manage } from "./room-access.mjs";
 import { dealRoomEmail } from "./email.mjs";
 import { catalog, latest, sourceResponse } from "./imports.mjs";
 import { portalHTML } from "./portal-ui.mjs";
@@ -138,18 +137,16 @@ async function portal(req, env, room, origin, admin) {
   const get = req.method === "GET";
   if (!get)
     guard(req.method === "POST" && req.headers.get("Origin") === origin, 403);
-  let operator,actor;
+  let operator;
   if (admin) {
     const a = await room.fetch(
       new Request(origin + "/api/auth/session", {
         headers: { Cookie: req.headers.get("Cookie") || "" },
       }),
     );
-    const user=a.ok && (await a.json()).user;
-    operator=user?.email;
-    actor=administrators.includes(operator)&&await identity(q,user,owner);
+    operator = a.ok && (await a.json()).user?.email;
     const signedIn =
-      actor && (external || operator === owner);
+      administrators.includes(operator) && (external || operator === owner);
     if (!signedIn && get && !url.search)
       return new Response(null, {
         status: 303,
@@ -202,7 +199,10 @@ async function portal(req, env, room, origin, admin) {
   if (admin) {
     if (action === "setupTeams" || action === "setupRoom") {
       guard(external && !get && !image);
-      const allowed = await q('SELECT t."teamId" AS id' + member, operator);
+      const allowed = await q(
+        'SELECT t."teamId" AS id FROM "UserTeam" t JOIN "User" u ON t."userId"=u.id WHERE t.role=\'ADMIN\' AND u.email=$1',
+        operator,
+      );
       const cookie = req.headers.get("Cookie") || "";
       const authorized = (team) => allowed.some((t) => t.id === team);
       if (action === "setupTeams") {
@@ -222,13 +222,7 @@ async function portal(req, env, room, origin, admin) {
           !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(b.name),
         400, "Enter a valid room name of up to 90 characters.",
       );
-      const result=await room.createProject(b.team,b.name.trim(),cookie);
-      if(result.created||result.existing){
-        const id=result.created||result.existing;
-        guard(await one("SELECT r.id"+managed+' AND r.id=$3 AND r."teamId"=$4',operator,operator===owner,id,b.team),409,
-          result.created?"Assignment uncertain. Ask the super admin to reconcile before retrying.":"Room name unavailable.");
-      }
-      return json(result);
+      return json(await room.createProject(b.team, b.name.trim(), cookie));
     }
     const rooms = await q(
       `SELECT r.id,r.name,r."teamId",a.welcome,coalesce(a.cover,'hero') cover,
@@ -237,22 +231,14 @@ async function portal(req, env, room, origin, admin) {
  (select max(e.at) from investor.events e join investor.grants g on e.grant_id=g.id where g.room=r.id) as activity,
  (select count(*)::int from "DataroomDocument" dd where dd."dataroomId"=r.id) + (select count(distinct a.source_id)::int from investor.assets a join investor.imports j on j.id=a.job where a.room=r.id and j.sealed is not null) as files,
  (select max(sent) from investor.grants where room=r.id) as latest
- FROM "Dataroom" r LEFT JOIN investor.appearance a ON a.room=r.id JOIN "UserTeam" t ON t."teamId"=r."teamId" JOIN "User" u ON t."userId"=u.id WHERE t.role='ADMIN' AND u.email=$1 AND ${active} AND ($2::boolean OR ${assigned}) ORDER BY latest DESC NULLS LAST,r.name`,
-      operator,operator===owner,
+ FROM "Dataroom" r LEFT JOIN investor.appearance a ON a.room=r.id JOIN "UserTeam" t ON t."teamId"=r."teamId" JOIN "User" u ON t."userId"=u.id WHERE t.role='ADMIN' AND u.email=$1 ORDER BY latest DESC NULLS LAST,r.name`,
+      operator,
     );
     if (action === "rooms")
-      return json({ rooms, recipient: operator, external, superAdmin: operator===owner });
+      return json({ rooms, recipient: operator, external });
     const current = rooms.find((r) => r.id === b.room);
     guard(current);
     const rid = current.id;
-    const epoch = actor.teams.find(t=>t.team===current.teamId)?.epoch;
-    guard(epoch);
-    const authority = [actor.id,epoch];
-    if(action==="adminAccess"||action==="changeAdmin"){
-      guard(external && operator===owner && !get && !image);
-      guard(env.ACCESS_DB && env.ACCESS_DB!==env.PORTAL_DB,503);
-      return manage((sql,...params)=>query({PORTAL_DB:env.ACCESS_DB},sql,params),b,actor,current,administrators);
-    }
     if (action === "source" && get) {
       guard(external);
       const item = await one(
@@ -266,24 +252,24 @@ async function portal(req, env, room, origin, admin) {
     if (action === "importKey" && !get) {
       guard(external);
       const key = random();
-      guard(await one(
-        "INSERT INTO investor.imports(room,operator,secret) SELECT $1,$2,$3 WHERE investor.check_room($1,$4,$5) RETURNING id",
+      await q(
+        "INSERT INTO investor.imports(room,operator,secret) VALUES($1,$2,$3)",
         rid,
         operator,
-        await hash(key),...authority,
-      ));
+        await hash(key),
+      );
       return json({ key });
     }
     if (action === "review" && !get) {
       guard(external && typeof b.approved === "boolean");
       const item = await one(
-        `WITH changed AS (UPDATE investor.assets SET approved=$3,reviewer=$4,reviewed=now() WHERE room=$1 AND 'src-'||id=$2 AND investor.check_room($1,$5,$6) RETURNING id),
+        `WITH changed AS (UPDATE investor.assets SET approved=$3,reviewer=$4,reviewed=now() WHERE room=$1 AND 'src-'||id=$2 RETURNING id),
  withdrawn AS (UPDATE investor.grants SET asset_ids=array_remove(asset_ids,changed.id) FROM changed WHERE room=$1 AND NOT $3 AND changed.id=ANY(asset_ids))
  SELECT id FROM changed`,
         rid,
         b.doc,
         b.approved,
-        operator,...authority,
+        operator,
       );
       guard(item, 404);
       return json({});
@@ -302,7 +288,7 @@ async function portal(req, env, room, origin, admin) {
       });
     }
     if (action === "publishNda" && !get) {
-      guard(operator===owner && external && b.confirmed === true, 403);
+      guard(external && b.confirmed === true, 403);
       guard(
         typeof b.terms === "string" &&
           b.terms.trim().length > 0 &&
@@ -314,18 +300,16 @@ async function portal(req, env, room, origin, admin) {
       );
       const terms = b.terms.trim().replace(/\r\n?/g, "\n");
       const digest = await hash(terms);
-      guard(env.ACCESS_DB&&env.ACCESS_DB!==env.PORTAL_DB,503);
-      const [published] = await query({PORTAL_DB:env.ACCESS_DB},
+      const published = await one(
         `INSERT INTO investor.nda_versions(team_id,revision,terms,digest,publisher)
       SELECT $1,$2::int+1,$3,$4,$5 WHERE $2=(SELECT coalesce(max(revision),0) FROM investor.nda_versions WHERE team_id=$1)
       AND $4 IS DISTINCT FROM (SELECT digest FROM investor.nda_versions WHERE team_id=$1 ORDER BY revision DESC LIMIT 1)
-      AND EXISTS(SELECT FROM investor.active_operators WHERE team=$1 AND user_id=$6 AND epoch=$7 AND is_owner)
       ON CONFLICT DO NOTHING RETURNING revision`,
-        [current.teamId,
+        current.teamId,
         b.previous,
         terms,
         digest,
-        operator,...authority],
+        operator,
       );
       guard(
         published,
@@ -486,30 +470,26 @@ async function portal(req, env, room, origin, admin) {
         400,
         "Choose approved folders only.",
       );
-      const reviewed=b.imports??[];
-      guard(Array.isArray(reviewed)&&reviewed.length===chosen.length&&
-        chosen.every(a=>reviewed.includes(a.id)),409,"Approved folder contents changed. Refresh and review again.");
-      const selection=b.pdfs??[];
-      guard(Array.isArray(selection)&&selection.every(x=>typeof x==="string")&&new Set(selection).size===selection.length,400);
-      const published=await q(selectFile+" AND p.pages IS NOT NULL",rid);
-      const pdfs=published.filter(f=>selection.includes(f.id+"@"+f.revision)).map(f=>[f.id,f.revision,f.file]);
-      guard(pdfs.length===selection.length,409,"Document revisions changed. Review the selection again.");
-      guard(!chosen.length||external);
-      guard(pdfs.length||chosen.length,400,"Select published PDFs or approved folders.");
+      if (available.length) {
+        guard(
+          external && chosen.length,
+          400,
+          "Approve files and select at least one folder before inviting.",
+        );
+      }
       const token = random();
       const row = await one(
-        `INSERT INTO investor.grants(room,email,downloads,expires,ticket,asset_ids,pdf_scope)
- SELECT $1,$2,$3,$4,$5,ARRAY(SELECT jsonb_array_elements_text($6::jsonb)::uuid),$7::jsonb WHERE investor.check_room($1,$8,$9) AND NOT EXISTS (SELECT 1 FROM investor.grants WHERE room=$1 AND email=$2 AND created>now()-interval '1 minute' AND (sent IS NOT NULL OR revoked IS NULL))
+        `INSERT INTO investor.grants(room,email,downloads,expires,ticket,asset_ids)
+ SELECT $1,$2,$3,$4,$5,ARRAY(SELECT jsonb_array_elements_text($6::jsonb)::uuid) WHERE NOT EXISTS (SELECT 1 FROM investor.grants WHERE room=$1 AND email=$2 AND created>now()-interval '1 minute' AND (sent IS NOT NULL OR revoked IS NULL))
  AND (SELECT count(*) FROM investor.grants WHERE room=$1 AND email=$2 AND created>now()-interval '1 minute') < 3 RETURNING id`,
         rid,
         email,
         b.downloads,
         new Date(end).toISOString(),
         await hash(token),
-        JSON.stringify(chosen.map((a) => a.id.slice(4))),JSON.stringify(pdfs),...authority,
+        JSON.stringify(chosen.map((a) => a.id.slice(4))),
       );
       guard(row, 429, "Wait one minute before inviting again.");
-      guard((await one("SELECT investor.check_room($1,$2,$3) ok",rid,...authority)).ok);
       const invitationOrigin = external ? publicSite : origin;
       const message = await mail(env, email, {
         external,
@@ -523,46 +503,33 @@ async function portal(req, env, room, origin, admin) {
         await q("UPDATE investor.grants SET revoked=now() WHERE id=$1 AND sent IS NULL", row.id);
         guard(false, 502, "Invitation failed. Retry up to three attempts per minute.");
       });
-      guard(await one(
-        `WITH issued AS (UPDATE investor.grants SET sent=now() WHERE id=$1 AND room=$2 AND sent IS NULL AND revoked IS NULL
-           AND investor.check_room($2,$4,$5) RETURNING id),
-         replaced AS (UPDATE investor.grants SET revoked=now(),session_hash=NULL WHERE room=$2 AND email=$3 AND revoked IS NULL AND id<>$1 AND sent IS NOT NULL AND EXISTS(SELECT FROM issued) RETURNING id),
- logged AS (INSERT INTO investor.events(grant_id,kind) SELECT id,'Replaced' FROM replaced)
- INSERT INTO investor.events(grant_id,kind) SELECT id,'Invited' FROM issued RETURNING id`,
-        row.id,rid,email,...authority,
-      ),409,'Delivery attempted but access could not be confirmed. Review before retrying.');
+      await q(
+        `WITH replaced AS (UPDATE investor.grants SET revoked=now(),session_hash=NULL WHERE room=$2 AND email=$3 AND revoked IS NULL AND id<>$1 AND sent IS NOT NULL RETURNING id),
+ logged AS (INSERT INTO investor.events(grant_id,kind) SELECT id,'Replaced' FROM replaced),
+ issued AS (UPDATE investor.grants SET sent=now() WHERE id=$1 RETURNING id)
+ INSERT INTO investor.events(grant_id,kind) SELECT id,'Invited' FROM issued`,
+        row.id,
+        rid,
+        email,
+      );
       return json({ message });
     }
     if (action === "revoke") {
       guard(
         await one(
-          `WITH gone AS (UPDATE investor.grants SET revoked=now(),session_hash=NULL,challenge=NULL WHERE id=$1 AND room=$2 AND revoked IS NULL AND investor.check_room($2,$3,$4) RETURNING id)
+          `WITH gone AS (UPDATE investor.grants SET revoked=now(),session_hash=NULL,challenge=NULL WHERE id=$1 AND room=$2 AND revoked IS NULL RETURNING id)
  INSERT INTO investor.events(grant_id,kind) SELECT id,'Revoked' FROM gone RETURNING id`,
           b.id,
-          rid,...authority,
+          rid,
         ),
       );
       return json({});
     }
     const file = await one(selectFile + " AND d.id=$2", rid, b.doc);
-    guard(file);
-    if(action==="beginPreview" && !image && !get){
-      guard(Number.isInteger(b.pages)&&b.pages>0&&b.pages<=200&&file.file===b.file,409);
-      const job=await one(`INSERT INTO investor.preview_jobs(room,doc,file,subject,epoch,previous,pages)
-       SELECT $1,$2,$3,$4,$5,$6,$7 WHERE investor.check_room($1,$4,$5) RETURNING revision`,
-       rid,file.id,file.file,...authority,file.revision,b.pages);
-      guard(job);
-      return json(job);
-    }
-    guard(typeof b.rev==="string" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(b.rev));
-    const binding=[b.rev,rid,file.id,file.file,...authority];
-    const match=`revision=$1 AND room=$2 AND doc=$3 AND file=$4 AND subject=$5 AND epoch=$6
-       AND NOT consumed AND expires>clock_timestamp() AND investor.check_room($2,$5,$6)`;
-    const job=await one("SELECT pages FROM investor.preview_jobs WHERE "+match,...binding);
-    guard(job,409);
+    guard(file && /^[0-9a-f-]{36}$/.test(b.rev));
     const page = Number(b.page);
     guard(
-      Number.isInteger(page) && page > 0 && page <= job.pages,
+      Number.isInteger(page) && page > 0 && page <= 200,
       400,
       "Preview limit is 200 pages.",
     );
@@ -578,20 +545,19 @@ async function portal(req, env, room, origin, admin) {
       );
       return json({});
     }
-    guard(action === "publish" && !image && !get && page===job.pages);
+    guard(action === "publish");
     const prefix = "portal-pages/" + b.rev + "/";
     const keys = new Set(
       (await env.FILES.list({ prefix, limit: 201 })).objects.map((o) => o.key),
     );
     for (let i = 1; i <= page; i++) guard(keys.has(pageKey(b.rev, i)), 409);
-    guard(await one(`WITH claimed AS (
-     UPDATE investor.preview_jobs SET consumed=true WHERE ${match}
-     RETURNING room,file,revision,pages,previous)
-     INSERT INTO investor.previews(file,revision,pages,room)
-     SELECT file,revision,pages,room FROM claimed
-     ON CONFLICT(room,file) DO UPDATE SET revision=excluded.revision,pages=excluded.pages
-      WHERE investor.previews.revision=(SELECT previous FROM claimed)
-     RETURNING room`,...binding),409);
+    await q(
+      "INSERT INTO investor.previews(file,revision,pages,room) VALUES ($1,$2,$3,$4) ON CONFLICT(room,file) DO UPDATE SET revision=$2,pages=$3",
+      file.file,
+      b.rev,
+      page,
+      rid,
+    );
     return json({});
   }
 
@@ -658,7 +624,7 @@ async function portal(req, env, room, origin, admin) {
   guard(cookie);
   const sid = await hash(cookie);
   const g = await one(
-    `SELECT g.id,g.room,g.email,g.downloads,g.pdf_scope,g.expires,g.session_end,g.verification,r.name,p.welcome,p.cover,
+    `SELECT g.id,g.room,g.email,g.downloads,g.expires,g.session_end,g.verification,r.name,p.welcome,p.cover,
     v.id as version,v.revision,v.digest,a.accepted
     FROM (SELECT * FROM investor.grants WHERE ${live}) g
     JOIN "Dataroom" r ON g.room=r.id
@@ -762,14 +728,12 @@ async function portal(req, env, room, origin, admin) {
     428,
     "Accept the current nondisclosure agreement before accessing the room.",
   );
-  const pdfAccess = " AND $2::jsonb @> jsonb_build_array(jsonb_build_array(d.id,p.revision,p.file))";
-  const scope=JSON.stringify(g.pdf_scope??[]);
   if (action === "list" && !get) {
     const files = await q(
       "SELECT d.id,d.name,p.pages,folder.path as folder " +
-        docs + pdfAccess +
+        docs +
         " AND p.pages IS NOT NULL ORDER BY d.name",
-      g.room,scope,
+      g.room,
     );
     if (external)
       files.push(
@@ -804,8 +768,8 @@ async function portal(req, env, room, origin, admin) {
         g.id,
       ))
     : await one(
-        selectFile + pdfAccess+" AND d.id=$3 AND p.pages IS NOT NULL",
-        g.room,scope,
+        selectFile + " AND d.id=$2 AND p.pages IS NOT NULL",
+        g.room,
         b.doc,
       );
   guard(f);

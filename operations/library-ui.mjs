@@ -9,7 +9,6 @@ export function libraryClient({
   safe,
   icon,
   openDoc,
-
 }) {
   const base = "/api/teams/" + encodeURIComponent(team),
     endpoint = base + "/datarooms/" + encodeURIComponent(room);
@@ -636,7 +635,7 @@ export function libraryClient({
           async (f, note) => {
             const pdf = await original(f);
             try {
-              const {revision:rev} = await api("beginPreview",{room,doc:f.id,file:f.file,pages:pdf.doc.numPages});
+              const rev = crypto.randomUUID();
               if (pdf.doc.numPages > 200)
                 throw Error("Previews are limited to 200 pages.");
               for (let page = 1; page <= pdf.doc.numPages; page++) {
@@ -691,12 +690,39 @@ export function libraryClient({
     const numPages = pdf.doc.numPages;
     await pdf.close();
     if (numPages > 200) throw Error("Maximum 200 pages per PDF.");
-
-      const params=new URLSearchParams({name:file.name,pages:String(numPages),folder:destination?.id||""});
-      const result=await fetch(endpoint+"/upload-pdf?"+params,{method:"POST",headers:{"Content-Type":"application/pdf"},body:file});
-      if(!result.ok)throw Error("Upload not confirmed. Check this room before retrying.");
-      return;
-    }
+    const docId = crypto.randomUUID();
+    const contentType = "application/pdf";
+    const obj = await request("/api/file/s3/get-presigned-post-url", {
+      fileName: "document.pdf",
+      contentType,
+      teamId: team,
+      docId,
+    });
+    const url = new URL(obj.url);
+    if (
+      url.origin !== location.origin ||
+      obj.key !== team + "/" + docId + "/document.pdf" ||
+      url.pathname !== store + obj.key
+    )
+      throw Error("Unexpected upload location.");
+    const sent = await fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": contentType },
+      body: file,
+    });
+    if (!sent.ok) throw Error("Upload failed. Please try again.");
+    const doc = await request(base + "/documents", {
+      name: file.name,
+      url: obj.key,
+      storageType: "S3_PATH",
+      type: "pdf",
+      numPages,
+    });
+    await request(endpoint + "/documents", {
+      documentId: doc.id,
+      folderPathName: destination?.path.slice(1),
+    });
+  }
   function batch(files) {
     if (!files.length || busy || !ready) return;
     const destination = folder;

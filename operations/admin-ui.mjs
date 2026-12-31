@@ -45,7 +45,6 @@ export function adminClient(library, insights, reviewRoom, templates) {
     current,
     recipient,
     external = false,
-    superAdmin = false,
     tab,
     report,
     seq = 0,
@@ -310,15 +309,14 @@ export function adminClient(library, insights, reviewRoom, templates) {
     if (report?.nda === null) {
       dialog(
         "Agreement required",
-        `<p>${superAdmin?"Publish the investor NDA in Room settings":"Ask the super admin to publish the investor NDA"} before sending invitations.</p>${button("settings", "Room settings", "settings")}`,
+        `<p>Publish the investor NDA in Room settings before sending invitations.</p>${button("settings", "Room settings", "settings")}`,
       );
       return;
     }
     const sources = report?.imports || [];
     const approved = sources.filter((x) => x.approved);
     const paths = [...new Set(approved.map((x) => x.folder))];
-    const pdfs=(report?.files||[]).filter(f=>f.pages&&f.revision);
-    if (!pdfs.length && !approved.length) {
+    if (sources.length && !approved.length) {
       dialog(
         "This room is private",
         `<p>Open Documents and approve files before inviting investors. Approval alone does not grant access.</p>${button("documents", "Review documents", "folder")}`,
@@ -331,8 +329,7 @@ export function adminClient(library, insights, reviewRoom, templates) {
       `<p>Share published documents in <b>${safe(current.name)}</b>. A new invitation replaces this investor’s previous access to the room.</p>
  <form id="ir-form"><label>Email address<input name="email" type="email" maxlength="254" value="${safe(external ? previous : recipient)}" placeholder="investor@company.com" required ${external ? "autofocus" : "readonly"}></label><small>${external ? "Only this mailbox can verify access. Check the address before sending." : "Staging is restricted to the test address."}</small>
  <fieldset><legend>Room permissions</legend><label class="ir-choice"><input type="radio" name="access" value="read" checked required>${icon("eye")} View only</label><label class="ir-choice"><input type="radio" name="access" value="download" required>${icon("download")} View and download</label><small>View only includes video playback. Viewers can still record or save streamed video.</small></fieldset>
- ${pdfs.length ? `<fieldset><legend>Published PDFs</legend><p>Only the selected versions will be shared.</p>${pdfs.map(f=>`<label class="im-scope"><input type="checkbox" name="pdfs" value="${safe(f.id+"@"+f.revision)}"><span>${safe(f.name)}</span></label>`).join("")}</fieldset>`:""}
- ${paths.length ? `<fieldset><legend>Imported folders</legend><p>Select each folder to share. Only currently approved files in the selected folders are included.</p>${paths.map((path) => `<label class="im-scope"><input type="checkbox" name="folders" value="${safe(path)}"><span>${safe(path)} (${approved.filter((x) => x.folder === path).length})</span></label>`).join("")}</fieldset>` : ""}
+ ${sources.length ? `<fieldset><legend>Imported folders</legend><p>Select each folder to share. Only currently approved files in the selected folders are included. Published PDF uploads are room-wide.</p>${paths.map((path) => `<label class="im-scope"><input type="checkbox" name="folders" value="${safe(path)}"><span>${safe(path)} (${approved.filter((x) => x.folder === path).length})</span></label>`).join("")}</fieldset>` : ""}
  <label>Expires in your local time<input type="datetime-local" required name="expiry"></label><small>Choose a time within 90 days.</small>
  <button class="btn primary">${icon("send", 16)} Send invitation</button></form>`,
     );
@@ -341,9 +338,7 @@ export function adminClient(library, insights, reviewRoom, templates) {
       const email = String(f.get("email")).trim();
       await api("invite", {
         room: roomId,
-        folders:f.getAll("folders"),
-        imports:approved.filter(x=>f.getAll("folders").includes(x.folder)).map(x=>x.id),
-        pdfs:f.getAll("pdfs"),
+        ...(sources.length ? { folders: f.getAll("folders") } : {}),
         downloads: f.get("access") === "download",
         expires: new Date(f.get("expiry")).toISOString(),
         email,
@@ -781,31 +776,6 @@ export function adminClient(library, insights, reviewRoom, templates) {
     input.focus();
   }
 
-  async function accessPanel(root,room) {
-    const panel=document.createElement("section");
-    panel.className="card ir-settings";
-    panel.style.gridColumn="1/-1";
-    root.append(panel);
-    async function draw(){
-      const result=await api("adminAccess",{room});
-      if(!panel.isConnected||room!==current.id)return;
-      panel.innerHTML=`<h2>Administrator access</h2>
-      <p>You manage all rooms in this workspace. Assign another administrator to manage documents and invite investors in this room.</p>
-      ${result.admins.map((a,i)=>`<div class="ir-row" style="flex-wrap:wrap;margin:16px 0"><span style="flex:1;overflow-wrap:anywhere">${safe(a.email)}</span>
-      ${a.enabled?`<button class="btn" data-index="${i}" data-role-action="${a.assigned?"remove":"assign"}">${a.assigned?"Remove from room":"Assign to room"}</button>`:""}
-      <button class="btn" data-index="${i}" data-role-action="${a.enabled?"suspend":"reinstate"}">${a.enabled?"Suspend in workspace":"Reinstate in workspace"}</button></div>`).join("")||"<p>No other eligible administrators.</p>"}
-      <details><summary>Recent workspace access changes</summary>${result.history.map(h=>`<p>${safe(date(h.at))} · ${safe(h.operation)} · ${safe(h.target)} · ${safe(h.room)} · ${safe(h.actor)}</p>`).join("")}</details>`;
-      panel.querySelectorAll("[data-role-action]").forEach(btn=>btn.onclick=async()=>{
-        const email=result.admins[Number(btn.dataset.index)].email,operation=btn.dataset.roleAction;
-        const label=operation==="suspend"?"Suspend across this workspace and remove all room assignments":operation==="reinstate"?"Restore room creation without restoring previous assignments":btn.textContent+" · "+current.name;
-        if(!confirm(label+" — "+email+"?"))return;
-        btn.disabled=true;
-        try{await api("changeAdmin",{room,email,operation});await draw();toast("Administrator access updated.")}
-        catch(e){toast(e.message);btn.disabled=false}
-      });
-    }
-    try{await draw()}catch{panel.textContent="Unable to load administrator access."}
-  }
   function settings(root) {
     root.innerHTML = `<section class="card ir-settings"><h2>Investor experience</h2><p>Choose a cover and welcome message for this room.</p><form id="welcome"><div class="wd-preview" style="--photo:url(${photo(current)})">${safe(current.name)}</div><div class="wd-covers">${covers.map((c) => `<label title="${c}"><input type="radio" name="cover" value="${c}" aria-label="${c}" ${(current.cover || "hero") === c ? "checked" : ""}><img alt="" src="/brand/${c}.webp"></label>`).join("")}</div><label>Welcome message<textarea maxlength="220" rows="4" placeholder="Welcome to your data room.">${safe(current.welcome)}</textarea></label><button class="btn primary">Save changes</button></form></section><section class="card ir-settings"><h2>Room access</h2><p>Invitation only · Email verification · Two-hour sessions</p>${button("investors", "Manage access", "users")}</section><section class="card ir-settings"><h2>Workspace</h2><p>IRG Data &amp; Power · ${external ? "Invitation only" : "Private staging"}</p><a class="btn" href="/datarooms/${encodeURIComponent(current.id)}">Papermark controls ${icon("external-link", 15)}</a> <a href="/source.tar.gz">AGPL source</a></section>`;
     root.className = "wd-settings";
@@ -815,10 +785,9 @@ export function adminClient(library, insights, reviewRoom, templates) {
       "beforeend",
       `<section class="card ir-settings" style="grid-column:1/-1"><h2>Investor nondisclosure agreement</h2><p>${nda ? "Version " + nda.revision + " · Published " + date(nda.published) : "Pending publication. Investors cannot open documents."} · All rooms in this workspace</p>
     ${nda ? `<details><summary>View current terms</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">${safe(nda.terms)}</p></details>` : ""}
-    ${external && superAdmin ? '<button class="btn" id="nda-edit">Publish a new version</button>' : ""}</section>`,
+    ${external ? '<button class="btn" id="nda-edit">Publish a new version</button>' : ""}</section>`,
     );
-    if (external && superAdmin) accessPanel(root,room);
-    if (external && superAdmin)
+    if (external)
       $("#nda-edit").onclick = () => {
         dialog(
           "Publish investor NDA",
@@ -882,7 +851,7 @@ export function adminClient(library, insights, reviewRoom, templates) {
        `<button data-room="${r.id}" class="${r.id === current.id ? "selected" : ""}">${icon("folder", 16)}<span>${safe(r.name)}</span></button>`,
    )
    .join("")}</div>
- <div class="ir-user">${avatar(recipient)}<div><b>${superAdmin ? "Super admin" : "Administrator"}</b><small>${safe(recipient)}</small></div>${square("logout", "Sign out", "log-out")}</div>
+ <div class="ir-user">${avatar(recipient)}<div><b>Administrator</b><small>${safe(recipient)}</small></div>${square("logout", "Sign out", "log-out")}</div>
  </aside><div class="ir-content"><header class="ir-head"><div class="ir-row">${square("menu", "Menu", "menu")}<button data-act="switch">${safe(current.name)}</button>${icon("chevron-right", 14)}<b>${tabs[tab][0]}</b></div><div class="ir-row"><button class="wd-search" aria-label="Quick search" data-act="search">${icon("search", 16)} <span>Search</span><kbd>Ctrl K</kbd></button><small class="ir-stage">${external ? "Invite only" : "Staging"}</small>${square("updates", "Room activity", "bell")}${square("refresh", "Refresh", "refresh-cw")}</div></header>
  <main class="ir-main">${tab !== "overview" ? `<div class="ir-row ir-title"><h1>${tabs[tab][0]}</h1>${tab === "rooms" ? button("create", "New room", "plus", "primary") : tab === "investors" ? button("invite", "Invite investor", "user-plus", "primary") : ""}</div>` : ""}<div id="ir-root"></div></main></div>`;
   }
@@ -954,7 +923,6 @@ export function adminClient(library, insights, reviewRoom, templates) {
       rooms = data.rooms;
       recipient = data.recipient;
       external = data.external === true;
-      superAdmin = data.superAdmin === true;
       await render();
     } catch (e) {
       toast(e.message);

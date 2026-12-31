@@ -11,6 +11,7 @@ import {
 import { ingest } from "./imports.mjs";
 import { portalHTML } from "./portal-ui.mjs";
 import { query } from "./portal.mjs";
+import { createProjectRoom } from "./room-setup.mjs";
 import {
   administrators,
   hash,
@@ -18,49 +19,25 @@ import {
   servePortal,
   trustedGateway,
 } from "./portal.mjs";
-import { restrictedRoute } from "./restricted-routes.mjs";
-import { identity } from "./room-access.mjs";
-import { createProjectRoom } from "./room-setup.mjs";
 
 const host = "dealroom-staging.quoindata.com";
 const origin = "https://" + host;
 // The current Papermark image binds one operator per running container.
 // Named instances provide isolated login exchanges. The shared application
 // verifies their NextAuth sessions with the same server-side session secret.
-// Fresh names prevent reuse of a running container with the pre-cutover image and login.
 const instanceName = (email) =>
-  email === owner ? "admin-otp-permissions-v2" : "operator-permissions-v2:" + email;
+  email === owner ? "admin-otp-v1" : "operator-v1:" + email;
 export class Dealroom extends DurableObject {
   async createProject(team, name, cookie) {
     const request = (path, data) =>
       this.fetch(
         new Request(origin + path, {
           method: data ? "POST" : "GET",
-          headers: {
-            Cookie: cookie,
-            Origin: origin,
-            "Content-Type": "application/json",
-          },
+          headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json" },
           body: data ? JSON.stringify(data) : undefined,
         }),
       );
     return createProjectRoom(this.ctx.storage, request, team, name);
-  }
-  async enrollment(email) {
-    const rows = await query(
-      this.env,
-      "SELECT user_id,team,epoch,is_owner FROM investor.active_operators WHERE email=$1 ORDER BY team",
-      [email],
-    );
-    if (
-      !rows.length ||
-      rows.some(
-        (r) =>
-          r.user_id !== rows[0].user_id || r.is_owner !== (email === owner),
-      )
-    )
-      return null;
-    return JSON.stringify(rows.map((r) => [r.user_id, r.team, r.epoch]));
   }
   async adminLogin(body, entry) {
     return authenticate(
@@ -68,52 +45,16 @@ export class Dealroom extends DurableObject {
       this.env,
       body,
       entry,
-      async (email, stamp) => {
+      async (email) => {
         const ns = this.env.ROOM;
         const issuer =
           email === owner ? this : ns.get(ns.idFromName(instanceName(email)));
-        const cookie = await exchange(
-          issuer,
-          origin,
-          this.env.SESSION_SECRET,
-          email,
-        );
-        const actor = await this.resolveActor(cookie);
-        if (
-          !actor ||
-          actor.email !== email ||
-          JSON.stringify(
-            actor.teams.map((t) => [actor.id, t.team, t.epoch]),
-          ) !== stamp
-        )
-          throw Error("Unenrolled operator");
-        return { cookie, actor };
+        return exchange(issuer, origin, this.env.SESSION_SECRET, email);
       },
-      (email) => this.enrollment(email),
-    );
-  }
-  async resolveActor(cookie) {
-    const response = await this.fetch(
-      new Request(origin + "/api/auth/session", {
-        headers: { Cookie: cookie },
-      }),
-    );
-    if (!response.ok) return null;
-    const { user } = await response.json();
-    if (!administrators.includes(user?.email)) return null;
-    return identity(
-      (sql, ...params) => query(this.env, sql, params),
-      user,
-      owner,
     );
   }
   async adminSession(key, revoke) {
-    const stored = await getSession(this.ctx.storage, key, revoke);
-    if (!stored?.cookie || !stored.actor) return null;
-    const actor = await this.resolveActor(stored.cookie);
-    if (!actor || JSON.stringify(actor) !== JSON.stringify(stored.actor))
-      return null;
-    return stored.cookie;
+    return getSession(this.ctx.storage, key, revoke);
   }
   async fetch(request) {
     const c = this.ctx.container;
@@ -175,8 +116,6 @@ export class Dealroom extends DurableObject {
       });
     const url = new URL(request.url);
     const headers = new Headers(request.headers);
-    headers.delete("X-IRG-Gateway");
-    headers.delete("X-IRG-Entry");
     if (url.pathname !== "/api/auth/callback/credentials")
       headers.delete("Authorization");
     if (headers.has("Cookie"))
@@ -247,24 +186,30 @@ export default {
         },
       });
     }
-    // Public brand assets above contain no customer data. Never expose a
-    // second login, Papermark routes or investor APIs on the direct origin.
-    if (!(await trustedGateway(req, env)))
-      return new Response(null, { status: 403 });
     if (url.pathname === "/investor")
       return servePortal(req, env, null, origin, false);
     if (
       url.pathname === "/access" &&
       url.searchParams.get("action") === "ingest"
     ) {
-      return ingest(req, env, query, hash, administrators);
+      if (!(await trustedGateway(req, env)))
+        return new Response(null, { status: 403 });
+      return ingest(req, env, query, hash);
     }
     const room = env.ROOM.get(env.ROOM.idFromName(instanceName(owner)));
     if (url.pathname === "/login") {
       if (req.method === "GET") {
         const page = portalHTML("login");
-        page.headers.set("X-IRG-Site", "dealroom");
+        page.headers.set(
+          "X-IRG-Site",
+          (await trustedGateway(req, env)) ? "dealroom" : "staging",
+        );
         return page;
+      }
+      if (!(await trustedGateway(req, env))) {
+        const headers = new Headers(req.headers);
+        headers.delete("X-IRG-Entry");
+        req = new Request(req, { headers });
       }
       return loginRequest(req, room, origin);
     }
@@ -296,29 +241,6 @@ export default {
     }
     if (url.pathname === "/access")
       return servePortal(req, env, room, origin, true);
-    const session = await room.fetch(
-      new Request(origin + "/api/auth/session", {
-        headers: { Cookie: req.headers.get("Cookie") || "" },
-      }),
-    );
-    const email = session.ok && (await session.json()).user?.email;
-    if (!administrators.includes(email))
-      return new Response(null, { status: 403 });
-    {
-      const response = await restrictedRoute(
-        req,
-        email,
-        (sql, ...args) => query(env, sql, args),
-        room,
-        env.FILES,
-        origin,
-        email === owner,
-      );
-      if (response) {
-        response.headers.set("Cache-Control", "private, no-store");
-        return response;
-      }
-    }
     // The S3 adapter supplies paths only. Reauthorize
     // every object request against the live session and current team membership.
     const prefix = "/irg-dealroom-staging-files/";
@@ -332,7 +254,7 @@ export default {
         !/^[a-z0-9_-]+$/i.test(parts[1])
       )
         return reject(400);
-      if (!["GET", "HEAD"].includes(req.method)) return reject(405);
+      if (!["GET", "HEAD", "PUT"].includes(req.method)) return reject(405);
       const session = await room.fetch(
         new Request(origin + "/api/teams", {
           headers: { Cookie: req.headers.get("Cookie") || "" },
@@ -340,6 +262,24 @@ export default {
       );
       if (!session.ok || !(await session.json()).some((t) => t.id === parts[0]))
         return reject(403);
+      if (req.method === "PUT") {
+        if (req.headers.get("Origin") !== origin) return reject(403);
+        if (
+          !req.body ||
+          Number(req.headers.get("Content-Length") || Infinity) > 50000000
+        )
+          return reject(413);
+        if (
+          !key.toLowerCase().endsWith(".pdf") ||
+          req.headers.get("Content-Type") !== "application/pdf"
+        )
+          return reject(415);
+        const saved = await env.FILES.put(key, req.body, {
+          onlyIf: { etagDoesNotMatch: "*" },
+          httpMetadata: { contentType: "application/pdf" },
+        });
+        return reject(saved ? 200 : 409);
+      }
       const obj = await env.FILES.get(key, { range: req.headers });
       if (!obj) return reject(404);
       const h = new Headers({
@@ -363,6 +303,38 @@ export default {
         status: req.headers.has("Range") && obj.range ? 206 : 200,
       });
     }
-    return new Response(null, { status: 403 });
+    const upstream = await room.fetch(req);
+    const result = new Response(upstream.body, upstream);
+    result.headers.delete("Set-Cookie");
+    result.headers.delete("WWW-Authenticate");
+    if (
+      req.method === "GET" &&
+      !url.pathname.startsWith("/api/") &&
+      !result.headers.has("Content-Disposition") &&
+      result.headers.get("content-type")?.includes("text/html")
+    ) {
+      // Keep the legacy admin UI dark even when next-themes resets the root class.
+      return new HTMLRewriter()
+        .on("head", {
+          element(el) {
+            el.prepend(
+              '<meta name="color-scheme" content="dark"><style>html,body{color-scheme:dark!important}html{background:#151517}[role="menuitem"]:has(svg.lucide-palette){display:none!important}</style>',
+              { html: true },
+            );
+          },
+        })
+        .on("body", {
+          element(el) {
+            el.setAttribute("class", ((el.getAttribute("class") || "") + " dark").trim());
+            if (url.pathname !== "/login" && !url.pathname.startsWith("/datarooms")) return;
+            el.append(
+              '<a href="/access" style="position:fixed;right:20px;bottom:22px;z-index:99;background:#10574f;color:white;padding:10px 16px;border-radius:8px;font:600 14px system-ui">IRG workspace</a>',
+              { html: true },
+            );
+          },
+        })
+        .transform(result);
+    }
+    return result;
   },
 };
