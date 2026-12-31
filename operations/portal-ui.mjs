@@ -130,6 +130,11 @@ function login() {
 const sharedCSS = `
 @font-face{font-family:'Inter Tight';src:url(/brand/inter-tight-latin.woff2) format('woff2');font-weight:100 900;font-display:swap}
 :root{color-scheme:light;--ink:#181d26;--press:#0d1218;--muted:#555a64;--line:#dddddd;--field:#c7cad0;--panel:#ffffff;--bg:#f8fafc;--accent:#3d6b00;--lime:#76b900;--soft:#eff6e4;--forest:#2c6a1f;--danger:#aa2d00;--info:#254fad;--font:'Inter Tight',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',sans-serif}
+[data-color=navy]{--forest:#1f3a63}
+[data-color=teal]{--forest:#0f5257}
+[data-color=plum]{--forest:#53305c}
+[data-color=rust]{--forest:#7d3a1b}
+[data-color=charcoal]{--forest:#2b313d}
 *{box-sizing:border-box}
 body{margin:0;background:var(--panel);color:var(--ink);font:400 14px/1.5 var(--font);letter-spacing:.01em;-webkit-font-smoothing:antialiased}
 button,input,select,textarea{color:inherit;font:inherit}

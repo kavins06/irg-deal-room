@@ -38,6 +38,14 @@ Investors sign in with their email and see their rooms. The first time they open
 
 Release steps are in sign/README.md. Roll back by activating the previous Worker: deal-nda.sql only adds, so it can stay. The previous Worker shows double-brace fields as they are written, so republish the earlier text if the rollback lasts.
 
+## Room name, cover photo and color (separate release)
+
+Anyone who may open Room settings can change the room's name there. The runtime roles still cannot update "Dataroom": they call investor.rename_room, which rechecks access, refuses a name another room in the team has, and adds old and new name to investor.admin_history. Signed NDAs keep the deal name they were signed with and stay valid. An investor who has the agreement open during a rename is asked to review it again under the new name.
+
+A room can use its own cover photo. The browser crops it to 16:9 and redraws it, and the server removes location, camera and comment data again before it is stored in FILES under portal-covers/. Only people who can open the room's settings and its invited investors can load it. Investors see it before they sign the NDA.
+
+Run room-settings.sql as the migration owner, then deploy the Worker modules. Roll back by activating the previous Worker; the SQL can stay. The previous Worker cannot show uploaded covers, so choose a built-in one for those rooms if the rollback lasts.
+
 ## Local verification
 
 Run node gateway-check.mjs, bash test-portal.sh, bash sign/check.sh, node --test private-build.test.mjs vault-replica.test.mjs admin-auth.test.mjs staging-snapshot.test.mjs email.test.mjs room-setup.test.mjs and NODE_PATH=/usr/lib/node_modules/rea-agents/node_modules node workspace.browser.mjs with existing Playwright. Run bash native/supported-host/run.sh from a disposable copy with existing dependencies and import-room.py since it rebuilds the local fixture Site. None of these test paths authorizes production activity.

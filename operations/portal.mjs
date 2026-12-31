@@ -32,6 +32,41 @@ const guard = (
   if (!ok) throw Response.json({ error: msg }, { status });
 };
 const json = Response.json.bind(Response);
+function roomName(name) {
+  guard(
+    typeof name === "string" && name.trim() && name.length <= 90 &&
+      !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name),
+    400, "Enter a valid room name of up to 90 characters.",
+  );
+  return name.trim();
+}
+// A room's own cover photo. The browser sends a freshly drawn JPEG. Drop every block that can carry
+// a location, camera or comment anyway, so nothing depends on the browser. Null when it is not a usable photo.
+export function coverPhoto(bytes) {
+  if (bytes[0] !== 255 || bytes[1] !== 216) return null;
+  const keep = [bytes.subarray(0, 2)];
+  let sized = false;
+  for (let at = 2; at + 4 <= bytes.length; ) {
+    const marker = bytes[at + 1], end = at + 2 + bytes[at + 2] * 256 + bytes[at + 3];
+    if (bytes[at] !== 255 || marker < 0xc0 || end < at + 4 || end > bytes.length) return null;
+    if (marker === 0xda) return sized ? new Blob([...keep, bytes.subarray(at)]).arrayBuffer() : null;
+    if (marker >= 0xc0 && marker <= 0xc2) {
+      const height = bytes[at + 5] * 256 + bytes[at + 6], width = bytes[at + 7] * 256 + bytes[at + 8];
+      sized = width >= 640 && width <= 2560 && height >= 360 && height <= 2560;
+      if (!sized) return null;
+    }
+    // JFIF, color profile and Adobe color transform are needed to draw it. Other APP blocks and comments are not.
+    if (!(marker >= 0xe0 && marker <= 0xef) && marker !== 0xfe || [0xe0, 0xe2, 0xee].includes(marker)) keep.push(bytes.subarray(at, end));
+    at = end;
+  }
+  return null;
+}
+const coverKey = (room, cover) => "portal-covers/" + room + "/" + cover + ".jpg";
+async function coverFile(env, room, cover) {
+  const obj = /^[0-9a-f]{64}$/.test(cover) && (await env.FILES.get(coverKey(room, cover)));
+  guard(obj, 404);
+  return new Response(obj.body, { headers: { "Content-Type": "image/jpeg" } });
+}
 export async function query(env, sql, params) {
   const endpoint = new URL(env.PORTAL_DB).hostname;
   const res = await fetch("https://" + endpoint + "/sql", {
@@ -221,12 +256,7 @@ async function portal(req, env, room, origin, admin, ctx) {
         return json({ teams });
       }
       guard(authorized(b.team));
-      guard(
-        typeof b.name === "string" && b.name.trim() && b.name.length <= 90 &&
-          !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(b.name),
-        400, "Enter a valid room name of up to 90 characters.",
-      );
-      const result=await room.createProject(b.team,b.name.trim(),cookie);
+      const result=await room.createProject(b.team,roomName(b.name),cookie);
       if(result.created||result.existing){
         const id=result.created||result.existing;
         guard(await one("SELECT r.id"+managed+' AND r.id=$3 AND r."teamId"=$4',operator,operator===owner,id,b.team),409,
@@ -235,7 +265,7 @@ async function portal(req, env, room, origin, admin, ctx) {
       return json(result);
     }
     const rooms = await q(
-      `SELECT r.id,r.name,r."teamId",a.welcome,coalesce(a.cover,'hero') cover,
+      `SELECT r.id,r.name,r."teamId",a.welcome,coalesce(a.cover,'hero') cover,coalesce(a.color,'green') color,
  r."createdAt" AT TIME ZONE 'UTC' as created,
  (select count(distinct email)::int from investor.grants where room=r.id and sent is not null and revoked is null and expires>now()) as recipients,
  (select max(e.at) from investor.events e join investor.grants g on e.grant_id=g.id where g.room=r.id) as activity,
@@ -303,6 +333,19 @@ async function portal(req, env, room, origin, admin, ctx) {
       );
       guard(gone.length, 404);
       return json({ changed: gone.length });
+    }
+    if (action === "cover" && get) return coverFile(env, rid, current.cover);
+    if (action === "cover" && image) {
+      const large = "Use a photo of up to 3 MB.";
+      guard(Number(req.headers.get("Content-Length") || Infinity) <= 3000000, 400, large);
+      const bytes = new Uint8Array(await req.arrayBuffer());
+      guard(bytes.length <= 3000000, 400, large);
+      const clean = await coverPhoto(bytes);
+      guard(clean, 400, "This file is not a usable photo. Try a JPEG, PNG or WebP photo.");
+      guard((await one("SELECT investor.check_room($1,$2,$3) ok", rid, ...authority)).ok);
+      const cover = await hash(clean);
+      await env.FILES.put(coverKey(rid, cover), clean);
+      return json({ cover });
     }
     if (action === "thumbnail" && get) {
       const doc = await one(
@@ -475,15 +518,26 @@ async function portal(req, env, room, origin, admin, ctx) {
       guard(typeof b.welcome === "string" && b.welcome.length <= 220, 400);
       const cover = b.cover ?? current.cover;
       guard(
-        ["hero", "campus", "plant", "hall", "substation", "frame6b"].includes(cover),
+        ["hero", "campus", "plant", "hall", "substation", "frame6b"].includes(cover) ||
+          (/^[0-9a-f]{64}$/.test(cover) && (await env.FILES.head(coverKey(rid, cover)))),
         400,
-        "Choose an IRG cover image.",
+        "Choose a cover photo.",
       );
+      const color = b.color ?? current.color;
+      guard(["green", "navy", "teal", "plum", "rust", "charcoal"].includes(color), 400, "Choose a cover color.");
+      // Sent only when it was edited, so an old tab cannot undo someone else's rename.
+      if (b.name !== undefined) {
+        const name = roomName(b.name).replace(/\s+/g, " ");
+        const { result } = await one("SELECT investor.rename_room($1,$2,$3,$4) result", rid, ...authority, name);
+        guard(result !== "taken", 409, "Another room already has this name. Choose a different one.");
+        guard(result === "saved");
+      }
       await q(
-        "INSERT INTO investor.appearance(room,welcome,cover) VALUES($1,$2,$3) ON CONFLICT(room) DO UPDATE SET welcome=$2,cover=$3",
+        "INSERT INTO investor.appearance(room,welcome,cover,color) VALUES($1,$2,$3,$4) ON CONFLICT(room) DO UPDATE SET welcome=$2,cover=$3,color=$4",
         rid,
         b.welcome.trim(),
         cover,
+        color,
       );
       return json({});
     }
@@ -714,7 +768,7 @@ async function portal(req, env, room, origin, admin, ctx) {
     );
   }
   // One row per live invitation of this mailbox, with the current agreement and this deal's signature.
-  const access = `SELECT g.id,g.room,g.email,g.downloads,g.pdf_scope,g.all_files,g.expires,r.name,p.welcome,coalesce(p.cover,'hero') cover,
+  const access = `SELECT g.id,g.room,g.email,g.downloads,g.pdf_scope,g.all_files,g.expires,r.name,p.welcome,coalesce(p.cover,'hero') cover,coalesce(p.color,'green') color,
     v.id as version,v.revision,v.digest,v.terms,v.signatory,v.signatory_title,v.signatory_image,n.id as signature,n.signed
     FROM (SELECT DISTINCT ON (room) * FROM investor.grants WHERE email=$1 AND ${valid} ORDER BY room,sent DESC) g
     JOIN "Dataroom" r ON g.room=r.id
@@ -733,6 +787,10 @@ async function portal(req, env, room, origin, admin, ctx) {
   guard(typeof b.room === "string");
   const g = await one(access + " WHERE g.room=$2", session.email, b.room);
   guard(g);
+  // The room list shows the cover, so it opens before the NDA.
+  if (action === "cover" && get) return coverFile(env, g.room, g.cover);
+  // What the investor reviewed: this text for the deal under this name. A rename asks unsigned investors to look again.
+  const reviewed = await hash(JSON.stringify([g.digest, g.name]));
   const record = (kind, f) =>
     one(
       "INSERT INTO investor.events(grant_id,kind,document,title) SELECT id,$2,$3,$4 FROM investor.grants WHERE id=$1 AND " +
@@ -753,7 +811,7 @@ async function portal(req, env, room, origin, admin, ctx) {
       expires: session.expires,
       name: g.name,
       version: g.version,
-      digest: g.digest,
+      digest: reviewed,
       terms: g.terms,
       signatory: g.signatory,
       signatoryTitle: g.signatory_title,
@@ -765,9 +823,9 @@ async function portal(req, env, room, origin, admin, ctx) {
   if (action === "sign" && !get) {
     if (g.signature) return json({ signed: true });
     guard(
-      g.version && b.version === g.version && b.digest === g.digest && b.date === today(),
+      g.version && b.version === g.version && b.digest === reviewed && b.date === today(),
       409,
-      "The agreement changed. Review it again.",
+      "The agreement or the deal name changed. Review it again.",
     );
     const person = signer(b, g.terms);
     guard(!person.problem, 400, person.problem);
@@ -781,19 +839,19 @@ async function portal(req, env, room, origin, admin, ctx) {
       console.error(e.message);
       guard(false, 503, "Your signature was not saved. Please try again in a moment.");
     });
-    // Recheck the invitation and the version: either may have changed while the PDF was sealed.
+    // Recheck the invitation, the version and the name: each may have changed while the PDF was sealed.
     const saved = await one(
       `WITH signed AS (INSERT INTO investor.nda_signatures(id,room,deal,email,version_id,grant_id,signer,title,organization,address,terms,ip,agent,document,file,certificate)
- SELECT gen_random_uuid(),g.room,g.name,g.email,g.version,g.id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12 FROM (${access}) g WHERE g.room=$2 AND g.version=$13::uuid
+ SELECT gen_random_uuid(),g.room,g.name,g.email,g.version,g.id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12 FROM (${access}) g WHERE g.room=$2 AND g.version=$13::uuid AND g.name=$15
  ON CONFLICT DO NOTHING RETURNING grant_id)
  INSERT INTO investor.events(grant_id,kind,title) SELECT grant_id,'NDA signed',$14 FROM signed RETURNING id`,
       session.email, g.room, person.signer, person.title, person.organization, person.address, sealed.terms,
       ip.slice(0, 64), (req.headers.get("User-Agent") || "").slice(0, 300), sealed.document, sealed.file, sealed.certificate,
-      g.version, "Version " + g.revision,
+      g.version, "Version " + g.revision, g.name,
     );
     // A second tab may have signed first. That signature stands.
     guard(saved || (await one(access + " WHERE g.room=$2 AND n.id IS NOT NULL", session.email, g.room)),
-      409, "The agreement changed. Review it again.");
+      409, "The agreement or the deal name changed. Review it again.");
     return json({ signed: true });
   }
   guard(g.version && g.signature, 428, "Sign this deal's nondisclosure agreement to open its documents.");
@@ -831,6 +889,7 @@ async function portal(req, env, room, origin, admin, ctx) {
       name: g.name,
       welcome: g.welcome,
       cover: g.cover,
+      color: g.color,
       expires: g.expires,
       session: session.expires,
       signed: g.signed,
