@@ -598,7 +598,7 @@ export const insightsCSS = `
 .irgan [data-tone="2"]{background:#c3dd95;color:var(--ink)}
 .irgan [data-tone="3"]{background:#8fbd45;color:var(--ink)}
 .irgan [data-tone="4"]{background:#4a7a0b;color:white}
-.irgan [data-tone="5"]{background:var(--forest);color:white}
+.irgan [data-tone="5"]{background:#0a2e0e;color:white}
 .irgan-cell:hover{box-shadow:0 0 0 1px var(--ink)}
 .irgan-cell[aria-pressed=true]{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--ink)}
 .irgan .irgan-legend{gap:14px;margin-top:15px}
