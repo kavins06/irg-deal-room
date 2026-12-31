@@ -345,6 +345,10 @@ export function investorClient() {
     )
       ? access.cover
       : "hero";
+    // The first shared web page runs at the top of the room, over the cover photo.
+    const map = files
+      .filter((f) => f.kind === "html")
+      .sort((a, b) => (a.folder + a.name).localeCompare(b.folder + b.name))[0];
     // Build only paths implied by granted, published files.
     const tree = {
       name: "All documents",
@@ -389,12 +393,12 @@ export function investorClient() {
       .join("");
     layout(`<main class="iv-wrap iv-room">
       <a class="iv-back" href="#">${i("arrow-left", 16)} Your deal rooms</a>
-      <section class="iv-mandate">
+      <section class="iv-mandate${map ? " has-map" : ""}">
         <div><h1>${esc(name)}</h1>${access.welcome ? "<p>" + esc(access.welcome) + "</p>" : ""}
         <dl><div><dt>Access</dt><dd>${downloads ? "View and download" : "View only"}</dd></div>
         <div><dt>Expires</dt><dd><time datetime="${end.toISOString()}">${esc(end.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }))}</time></dd></div>
         <div><dt>NDA signed ${day(access.signed)}</dt><dd><a href="/investor?action=nda&amp;room=${encodeURIComponent(room)}">Your copy</a> · <a href="/investor?action=nda&amp;part=certificate&amp;room=${encodeURIComponent(room)}">Certificate</a></dd></div></dl></div>
-        ${cover === "frame6b" ? '<div class="iv-rotor"><img src="/brand/frame6b.webp" alt="GE Frame 6B gas turbine rotor on a balancing stand"></div>' : `<img src="/brand/${cover}.webp" alt="">`}
+        ${map ? `<div class="iv-map"><img src="/brand/${cover}.webp" alt=""><iframe sandbox="allow-scripts" title="Interactive map of ${esc(name)}" src="/investor?action=map&amp;room=${encodeURIComponent(room)}&amp;doc=${encodeURIComponent(map.id)}"></iframe></div>` : cover === "frame6b" ? '<div class="iv-rotor"><img src="/brand/frame6b.webp" alt="GE Frame 6B gas turbine rotor on a balancing stand"></div>' : `<img src="/brand/${cover}.webp" alt="">`}
       </section>
       <section class="iv-catalog">
       <nav aria-label="Browse by folder" id="folders">
@@ -466,6 +470,24 @@ export function investorClient() {
     $("directory").onchange = (e) => navigate(+e.target.value);
     $("find").oninput = draw;
     library = new AbortController();
+    const frame = root.querySelector(".iv-map iframe");
+    if (frame) {
+      // The page says when its map is drawn. Without that, the room keeps its cover photo.
+      window.addEventListener(
+        "message",
+        (e) => {
+          if (e.source === frame.contentWindow && e.data === "irg-map-ready")
+            frame.classList.add("ready");
+        },
+        { signal: library.signal },
+      );
+      frame.onload = () =>
+        setTimeout(() => {
+          if (frame.classList.contains("ready")) return;
+          frame.closest(".iv-mandate").classList.remove("has-map");
+          frame.remove();
+        }, 1500);
+    }
     document.addEventListener(
       "keydown",
       (e) => {
@@ -1037,13 +1059,23 @@ export const investorCSS = `
 .iv-room{padding:28px 0 0}
 .iv-mandate{display:grid;grid-template-columns:minmax(0,1fr) 42%;background:var(--forest);color:#fff;border-radius:12px;overflow:hidden;min-height:300px}
 .iv-mandate>div:first-child{padding:44px 48px;display:flex;flex-direction:column;align-items:flex-start}
-.iv-mandate>img,.iv-rotor{width:100%;height:100%;contain:size}
-.iv-mandate>img,.iv-rotor img{display:block;width:100%;height:100%;object-fit:cover}
+.iv-mandate>img,.iv-rotor,.iv-map{width:100%;height:100%;contain:size}
+.iv-mandate>img,.iv-rotor img,.iv-map img{display:block;width:100%;height:100%;object-fit:cover}
 .iv-mandate h1{font-size:clamp(32px,3.4vw,44px);line-height:1.15;overflow-wrap:anywhere}
 .iv-mandate p{white-space:pre-line;overflow-wrap:anywhere;margin-top:12px;font-size:16px;color:#fffd}
 .iv-mandate dl{display:flex;flex-wrap:wrap;gap:12px 40px;margin:auto 0 0;padding-top:28px}
 .iv-mandate dt{font-size:13px;color:#fffc}
 .iv-mandate dd{margin:0;font-weight:500}
+
+/* A room with an interactive map: name on top, map across the full width */
+.iv-map{position:relative}
+.iv-map iframe{position:absolute;inset:0;width:100%;height:100%;border:0;visibility:hidden}
+.iv-map iframe.ready{visibility:visible}
+.has-map{grid-template-columns:minmax(0,1fr)}
+.has-map>.iv-map{height:min(74vh,720px);min-height:420px}
+.iv .has-map>div:first-child{padding:28px 32px;flex-direction:row;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:8px 40px}
+.has-map h1,.has-map p{flex-basis:100%;margin:0}
+.has-map dl{margin:0;padding-top:12px}
 
 /* Document index */
 .iv-catalog{display:grid;grid-template-columns:220px minmax(0,1fr);gap:40px;margin-top:40px}
@@ -1192,7 +1224,9 @@ body:has(.iv dialog[open]){overflow:hidden}
 .iv-room{padding-top:16px}
 .iv-mandate{display:flex;flex-direction:column-reverse;min-height:0}
 .iv-mandate>div:first-child{padding:22px 20px 24px}
-.iv-mandate>img,.iv-rotor{height:132px;contain:none}
+.iv-mandate>img,.iv-rotor,.iv-map{height:132px;contain:none}
+.has-map>.iv-map{height:min(66svh,520px);min-height:320px}
+.iv .has-map>div:first-child{padding:22px 20px 24px}
 .iv-mandate h1{font-size:28px}
 .iv-mandate p{font-size:15px}
 .iv-mandate dl{gap:10px 28px;padding-top:18px}

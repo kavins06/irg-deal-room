@@ -1,7 +1,7 @@
 import { managed } from "./room-access.mjs";
 // Every key is room-scoped, immutable and checksum-validated by R2.
 const hex = /^[a-f0-9]{64}$/;
-// html, kml and geojson are only ever sent as attachments. Never serve them inline.
+// kml and geojson are only ever sent as attachments. So is html, except as a room's map (mapPolicy).
 const allowed = ["pdf", "docx", "xlsx", "jpg", "jpeg", "png", "mp4", "html", "kml", "geojson"];
 const check = (ok, status = 400) => {
   if (!ok) throw new Response(null, { status });
@@ -124,6 +124,12 @@ export async function ingest(req, env, query, hash, authorized) {
     return e instanceof Response ? e : new Response(null, { status: 500 });
   }
 }
+// A room map runs its own scripts. The sandbox gives it an origin of its own, so it cannot read cookies,
+// call the portal or touch the page around it, and it can reach nothing but these map tiles.
+const mapPolicy =
+  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+  "img-src data: https://server.arcgisonline.com https://*.tile.openstreetmap.org; " +
+  "base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 export async function sourceResponse(req, env, file, mode, n) {
   const name = file.room + "/" + file.sha;
   if (mode === "page") {
@@ -147,6 +153,18 @@ export async function sourceResponse(req, env, file, mode, n) {
       });
     }
     check(false, 404);
+  }
+  if (mode === "map") {
+    check(file.kind === "html", 403);
+    const map = await env.VAULT.get(name);
+    check(map?.body, 404);
+    return new Response(map.body, {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": mapPolicy,
+        "X-Frame-Options": "SAMEORIGIN",
+      },
+    });
   }
   const video = mode === "stream" && file.kind === "mp4";
   check(video || mode === "download", 403);

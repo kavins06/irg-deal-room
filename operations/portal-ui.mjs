@@ -218,7 +218,7 @@ export function portalHTML(mode) {
           nonce +
           "'; style-src 'nonce-" +
           nonce +
-          "'; style-src-attr 'unsafe-inline'; connect-src 'self'; media-src 'self'; img-src 'self' blob: data:; font-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          "'; style-src-attr 'unsafe-inline'; connect-src 'self'; media-src 'self'; img-src 'self' blob: data:; font-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       },
     },
   );

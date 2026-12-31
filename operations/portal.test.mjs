@@ -610,18 +610,19 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   });
   await ingestTest(typed("Map.svg", "svg"), 400);
   await ingestTest(typed("Map.html", "html"));
-  await seed("DELETE FROM investor.assets WHERE source_id='Map'");
   const page = { room: "a", sha, name: "Map.html", kind: "html", pages: 1, packs: [] };
   const mapFile = await sourceResponse(new Request(origin), env, page, "download");
   assert.equal(mapFile.headers.get("Content-Type"), "application/octet-stream");
   assert.match(mapFile.headers.get("Content-Disposition"), /^attachment;/);
   await assert.rejects(sourceResponse(new Request(origin), env, page, "stream"), (r) => r.status === 403);
-  await ingestTest({ seal: 4 });
+  await assert.rejects(sourceResponse(new Request(origin), env, { ...page, kind: "kml" }, "map"), (r) => r.status === 403);
+  await ingestTest({ seal: 5 });
   await ingestTest({ seal: 3 }, 403);
   const assets = (await admin("report", { room: "a" })).imports;
-  assert.equal(assets.length, 4);
+  assert.equal(assets.length, 5);
   const video = assets.find((a) => a.kind === "mp4").id;
   const doc = assets[0].id;
+  const map = assets.find((a) => a.kind === "html").id;
   await call(
     "source",
     { room: "a", doc, mode: "page", page: 1 },
@@ -690,6 +691,7 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   const listed = async () => (await call("list")).files.map((f) => f.id).sort();
   assert.deepEqual(await listed(), ["d", video].sort());
   await call("view", { doc: assets[2].id }, 403);
+  await call("map", { doc: map }, 403, false, true);
   // A whole-room invitation sees every shared file, and follows later changes both ways.
   await age();
   await admin("invite", { ...params, all: true }, 400);
@@ -698,6 +700,26 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await signIn({ ticket: whole });
   assert.deepEqual(await listed(), ["d", ...assets.map((a) => a.id)].sort());
   await call("view", { doc: "e" }, 403);
+  // The room map: framed only by this portal, sandboxed, and gone the moment it is private or the visitor is.
+  const mapHeaders = (cookies = cookie) => servePortal(new Request(
+    origin + "/investor?" + new URLSearchParams({ action: "map", room: "a", doc: map }),
+    { headers: { "X-IRG-Entry": "https://dealroom.irgdata.com", "X-IRG-Gateway": key, Cookie: cookies } },
+  ), env, room, origin, false);
+  const shown = await mapHeaders();
+  assert.equal(shown.status, 200);
+  assert.equal(shown.headers.get("Content-Type"), "text/html; charset=utf-8");
+  assert.match(shown.headers.get("Content-Security-Policy"), /^sandbox allow-scripts; default-src 'none';/);
+  assert.doesNotMatch(shown.headers.get("Content-Security-Policy"), /allow-same-origin/);
+  assert.equal(shown.headers.get("X-Frame-Options"), "SAMEORIGIN");
+  const refused = await mapHeaders("");
+  assert.equal(refused.status, 403);
+  assert.equal(refused.headers.get("X-Frame-Options"), "DENY");
+  await call("map", { doc }, 403, false, true);
+  await call("map", { doc: map, room: "b" }, 403, false, true);
+  await admin("review", { room: "a", docs: [map], approved: false });
+  await call("map", { doc: map }, 403, false, true);
+  await admin("review", { room: "a", docs: [map], approved: true });
+  await call("map", { doc: map }, 200, false, true);
   assert.equal((await admin("review", { room: "a", docs: [assets[1].id, assets[2].id], approved: false })).changed, 2);
   await call("view", { doc: assets[2].id }, 403);
   assert.deepEqual(await listed(), ["d", ...assets.filter((a, i) => i !== 1 && i !== 2).map((a) => a.id)].sort());
@@ -722,7 +744,9 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   await call("list", {}, 428);
   await call("view", { doc: "e" }, 428);
   await call("nda", {}, 428, false, true);
+  await call("map", { doc: map }, 428, false, true);
   await agree();
+  await call("map", { doc: map }, 403, false, true);
   assert.deepEqual((await call("list")).files.map((f) => f.id), ["e"]);
   await call("view", { doc: "d" }, 403);
   current = "a";
