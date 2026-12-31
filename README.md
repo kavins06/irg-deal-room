@@ -6,6 +6,6 @@ Private data rooms for IRG, live at https://dealroom.irgdata.com.
 - `opensource/`: AGPLv3 Papermark fork used inside the Worker's container. See [SELF_HOST](opensource/SELF_HOST.md).
 - `compose.yaml` and [LOCAL_SETUP](LOCAL_SETUP.md): the older test instance on the VPS.
 
-**Before deploying:** `operations/` contains the per-room permissions release, which is on hold until the checks in [ROOM-ACCESS](operations/ROOM-ACCESS.md) pass. The live site runs an earlier version, so do not deploy small fixes from `main` without accounting for it.
+**Live version:** the per-room permissions release went live on 31 December 2026 (Worker version `ce3c9234`). `main` matches it. Deploy with [operations/deploy.py](operations/deploy.py): upload first, then activate. The `live-worker-2026-12-17` branch is the code from before the release. Do not reactivate it: the database has changed and the old code ignores room permissions.
 
 Secrets are not in this repository. `opensource/public/source.tar.gz` is committed on purpose: the offline build checks its exact hash.
