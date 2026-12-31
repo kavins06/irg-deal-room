@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
+import { sourceResponse } from "./imports.mjs";
 import { portalHTML } from "./portal-ui.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright-core");
@@ -96,6 +97,15 @@ try {
   const terms = process.env.NDA_TEST
     ? readFileSync(process.env.NDA_TEST, "utf8")
     : "1. Parties\n\nBetween IRG and {{recipient}} of {{address}} about {{deal}} on {{date}}.";
+  // A room map that reports what it can reach, then says it is drawn.
+  const mapPage = (ready) => `<!doctype html><body>map<script>
+    let reach = "none";
+    try { reach = parent.document.title; } catch {}
+    try { reach = document.cookie || "cookies"; } catch {}
+    document.body.dataset.reach = reach;
+    fetch("/investor").then(() => document.body.dataset.net = "open", () => document.body.dataset.net = "blocked");
+    ${ready ? 'parent.postMessage("irg-map-ready", "*")' : ""}</script>`;
+  let roomMap = "";
   let signed = true, superAdmin=false, assigned=false;
   const agreement = {
     terms,
@@ -120,6 +130,11 @@ try {
       url = new URL(req.url()),
       p = url.pathname;
     if (p.startsWith("/brand/")) return route.fulfill({ path: "." + p });
+    if (url.searchParams.get("action") === "map") {
+      const env = { VAULT: { get: async () => ({ body: roomMap }) } };
+      const res = await sourceResponse(null, env, { room: "r0", sha: "0", kind: "html" }, "map");
+      return route.fulfill({ headers: Object.fromEntries(res.headers), body: roomMap });
+    }
     if (req.resourceType() === "document") {
       const res = portalHTML(p === "/login" ? "login" : p === "/access");
       return route.fulfill({
@@ -240,7 +255,7 @@ try {
       },
       list: {
         ...rooms[0],
-        files: files.map((f, i) => ({
+        files: files.concat(roomMap ? { id: "src-map", name: "Site map.html", kind: "html", pages: 1 } : []).map((f, i) => ({
           ...f,
           ...(process.env.TEST_MP4 && i === 1 ? { kind: "mp4", name: "Tour.mp4" } : {}),
           folder: i === 1 ? "Engineering" : "",
@@ -256,7 +271,7 @@ try {
     if (!result) errors.push("unexpected " + action);
     return route.fulfill({ json: result || {} });
   });
-  await page.addInitScript(()=>localStorage.setItem("irg.theme","dark"))
+  await page.addInitScript(()=>{try{localStorage.setItem("irg.theme","dark")}catch{}}) // The sandboxed map has no storage.
   await page.goto("https://example.invalid/access#r0/settings");
   await page.waitForSelector("#welcome");
   assert.equal(await page.locator("#nda-edit,[data-role-action]").count(),0);
@@ -530,6 +545,22 @@ try {
       }
     }
 
+  }
+  signed = true;
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    roomMap = mapPage(true);
+    await page.goto("https://example.invalid/investor#room/r0");
+    await page.reload();
+    const frame = await (await page.waitForSelector(".iv-map iframe.ready")).contentFrame();
+    await frame.waitForSelector("body[data-net]");
+    assert.deepEqual(await frame.evaluate(() => ({ ...document.body.dataset })), { reach: "none", net: "blocked" });
+    assert((await page.locator(".iv-map").boundingBox()).height > 319);
+    // A page that never draws leaves the ordinary cover photo.
+    roomMap = mapPage(false);
+    await page.reload();
+    await page.waitForSelector(".iv-mandate:not(.has-map) .iv-map img");
+    assert.equal(await page.locator("iframe").count(), 0);
   }
   assert.deepEqual(errors, []);
 } finally {

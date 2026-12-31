@@ -282,7 +282,14 @@ numbered JSON file per source, with idx, id, name, relative, path_display,
 size, content_hash and local. The matching local file must be named
 <number>.<extension>. Interactive maps and GIS files (html, kml, geojson)
 also need a preview field naming a local PNG or JPEG in the snapshot. Viewers
-see that image, and the file itself is only ever a download. Keep snapshots in dedicated, owner-only directories.
+see that image in the document list, and kml and geojson are only ever
+downloads. The first shared html file in a room, by folder and name, also runs at the top of the room
+page after the NDA, in place of the cover photo. It must be self-contained:
+scripts and styles inline, images only from the tile servers in mapPolicy
+(imports.mjs). It must also call parent.postMessage("irg-map-ready","*") once
+the map is drawn, otherwise investors keep the photo. It reaches everyone who
+can see the file, including view-only investors. Make it private to remove it.
+Keep snapshots in dedicated, owner-only directories.
 The optional --profile frame6b groups the Oman shared records and flags
 the prior GT1 offer, unverified photos/videos, register and signed acceptance.
 Remove temporary exports after reconciling both buckets and the catalog.

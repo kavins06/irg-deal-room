@@ -896,6 +896,8 @@ async function portal(req, env, room, origin, admin, ctx) {
     guard(event);
     return json({});
   }
+  // Same checks as any document above: signed NDA, live invitation, file shared with this investor.
+  if (imported && action === "map" && get) return sourceResponse(req, env, f, "map");
   if (imported && action === "stream" && get) {
     guard(
       f.kind === "mp4" &&
@@ -966,7 +968,8 @@ export async function servePortal(req, env, room, origin, admin, ctx) {
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("Referrer-Policy", "no-referrer");
   res.headers.set("X-Robots-Tag", "noindex, nofollow");
-  res.headers.set("X-Frame-Options", "DENY");
+  // Only a room map may be framed, and only by this portal.
+  if (!res.headers.has("X-Frame-Options")) res.headers.set("X-Frame-Options", "DENY");
   return res;
 }
 
