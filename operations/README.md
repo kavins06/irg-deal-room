@@ -1,6 +1,6 @@
 # IRG data room migration
 
-> For the pending permissions release, use [ROOM-ACCESS.md](ROOM-ACCESS.md). The legacy deployment, upstream admin, authentication and storage notes below describe the prior environment.
+> The permissions release is live since 31 December 2026. For access rules, use [ROOM-ACCESS.md](ROOM-ACCESS.md). The legacy deployment, upstream admin, authentication and storage notes below describe the prior environment.
 
 ## Scope
 

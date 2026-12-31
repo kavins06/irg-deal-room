@@ -1,6 +1,6 @@
-# IRG room permissions | website release candidate
+# IRG room permissions
 
-**Hold until all checks pass.** This guide supersedes the former admin, gateway and deployment instructions in README.md. Operations is untracked in this checkout. Preserve a reviewed release bundle before rollout.
+**Live since 31 December 2026, 12:05 UTC.** Worker version ce3c9234, gateway deployment aec64e11, container digest fabccdfe. The steps below are kept as the record of that change; release-check.py describes the state before it. If the live site fails, activate continuity.mjs or maintenance.mjs and fix forward. This guide supersedes the former admin, gateway and deployment instructions in README.md. Operations is untracked in this checkout. Preserve a reviewed release bundle before rollout.
 
 | Role | Application scope |
 |---|---|
