@@ -136,7 +136,7 @@ export async function restrictedRoute(
       documentId,
       folderPathName: dest?.path.slice(1),
     });
-    return added.ok ? Response.json({ saved: true }) : reject();
+    return added.ok ? Response.json({ saved: true, id: documentId, file: key }) : reject();
   }
   if (
     url.search ||

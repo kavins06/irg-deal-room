@@ -24,6 +24,14 @@
 4. Preserve the gateway secret pair and investor secrets. Deploy irg-domain.mjs alone as Pages _worker.js on irg-dealroom-gateway main while closed. Use the original namespace, new digest under the staging image key, DATABASE for irg_creator, ACCESS_DB for irg_access, PORTAL_DB for irg_portal, FILES, VAULT and the private REPLICA service. Remove VAULT_BACKUP. The v2 instance names isolate old running containers and force fresh admin OTP. First validate continuity.mjs with admin traffic closed. Then activate stage-worker.mjs. Confirm login, access redirect, investor shell, private origin denial, API and legacy denial, provider versions, actor scopes and unchanged inventory. No mail, invitations, live fixture grants, customer file downloads or real link probes. Monitor 401/403/5xx, assignment failures, unexpected grants, backup errors and legacy requests.
 5. Before commit, roll back the transaction and restore known previous versions only after proving the database is untouched. On an uncertain commit stay closed and inspect state first. After commit use continuity.mjs for existing investors only if checks pass. Otherwise keep maintenance. Preserve the audit trail and reconcile any post-backup changes in an isolated restore before switching. Never reopen the previous broad runtime against migrated data or blindly retry a send or upload.
 
+## Whole-room sharing (separate release, after the permissions cutover)
+
+Files are Shared or Private. An invitation covers everything shared in the room, now and later, unless the admin picks specific files. Specific-file invitations never widen. All invitations that exist before this release count as specific-file.
+
+1. Run share-all.sql as the migration owner, after runtime-privileges.sql. It adds investor.grants.all_files (default false) and lets irg_portal delete investor.previews rows. It is safe to run while the previous Worker is active.
+2. Deploy the Worker modules. The container image, gateway and bindings do not change.
+3. Roll back by redeploying the previous Worker. It ignores all_files, so whole-room investors see no files until the new Worker returns or they are reinvited. It does not widen anyone's access.
+
 ## Local verification
 
 Run node gateway-check.mjs, bash test-portal.sh, node --test private-build.test.mjs vault-replica.test.mjs admin-auth.test.mjs staging-snapshot.test.mjs email.test.mjs room-setup.test.mjs and NODE_PATH=/usr/lib/node_modules/rea-agents/node_modules node workspace.browser.mjs with existing Playwright. Run bash native/supported-host/run.sh from a disposable copy with existing dependencies and import-room.py since it rebuilds the local fixture Site. None of these test paths authorizes production activity.

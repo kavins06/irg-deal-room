@@ -3,7 +3,7 @@ import { reviewRoom, roomSetupCSS, roomTemplates } from "./room-setup.mjs";
 import { mark, paths } from "./brand.mjs";
 import { insightsCSS, insightsClient } from "./insights-ui.mjs";
 import { investorCSS, investorClient } from "./investor-ui.mjs";
-import { libraryCSS, libraryClient } from "./library-ui.mjs";
+import { libraryCSS, libraryClient, pdfTools } from "./library-ui.mjs";
 
 function shared(icons, logo) {
   window.logo = () => logo;
@@ -156,7 +156,7 @@ export function portalHTML(mode) {
       ? ""
       : investorCSS;
   const script = admin
-    ? `(${adminClient})(${libraryClient},${insightsClient},${reviewRoom},${JSON.stringify(roomTemplates)})`
+    ? `(${adminClient})(${libraryClient},${insightsClient},${reviewRoom},${JSON.stringify(roomTemplates)},${pdfTools})`
     : `(${signin ? login : investorClient})()`;
   const title = admin
     ? "Workspace"

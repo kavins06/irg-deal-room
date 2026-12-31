@@ -128,6 +128,10 @@ const fileReport =
  from "DocumentVersion" dv where dv."documentId"=d.id AND starts_with(dv.file,r."teamId"||'/') AND lower(dv.file) LIKE '%.pdf'),'[]'::json) versions ` +
   docs +
   ' ORDER BY d."updatedAt" DESC';
+const docList = (ids) => {
+  guard(Array.isArray(ids) && ids.length && ids.every((x) => typeof x === "string"), 400, "Select at least one file.");
+  return JSON.stringify(ids);
+};
 const valid = "revoked IS NULL AND sent IS NOT NULL AND expires>now()";
 const live = valid + " AND session_hash=$1 AND session_end>now()";
 async function portal(req, env, room, origin, admin) {
@@ -276,17 +280,29 @@ async function portal(req, env, room, origin, admin) {
     }
     if (action === "review" && !get) {
       guard(external && typeof b.approved === "boolean");
-      const item = await one(
-        `WITH changed AS (UPDATE investor.assets SET approved=$3,reviewer=$4,reviewed=now() WHERE room=$1 AND 'src-'||id=$2 AND investor.check_room($1,$5,$6) RETURNING id),
- withdrawn AS (UPDATE investor.grants SET asset_ids=array_remove(asset_ids,changed.id) FROM changed WHERE room=$1 AND NOT $3 AND changed.id=ANY(asset_ids))
+      const changed = await q(
+        `WITH changed AS (UPDATE investor.assets SET approved=$3,reviewer=$4,reviewed=now()
+ WHERE room=$1 AND 'src-'||id IN (SELECT jsonb_array_elements_text($2::jsonb)) AND investor.check_room($1,$5,$6) RETURNING id),
+ withdrawn AS (UPDATE investor.grants SET asset_ids=ARRAY(SELECT x FROM unnest(asset_ids) x WHERE x NOT IN (SELECT id FROM changed))
+ WHERE room=$1 AND NOT $3 AND asset_ids && ARRAY(SELECT id FROM changed))
  SELECT id FROM changed`,
         rid,
-        b.doc,
+        docList(b.docs),
         b.approved,
         operator,...authority,
       );
-      guard(item, 404);
-      return json({});
+      guard(changed.length, 404);
+      return json({ changed: changed.length });
+    }
+    if (action === "unpublish" && !get) {
+      const gone = await q(
+        `DELETE FROM investor.previews WHERE room=$1 AND investor.check_room($1,$3,$4) AND file IN (
+ SELECT coalesce(v.file,d.file)${docs} AND d.id IN (SELECT jsonb_array_elements_text($2::jsonb))) RETURNING file`,
+        rid,
+        docList(b.docs),...authority,
+      );
+      guard(gone.length, 404);
+      return json({ changed: gone.length });
     }
     if (action === "thumbnail" && get) {
       const doc = await one(
@@ -368,7 +384,7 @@ async function portal(req, env, room, origin, admin) {
         [
           q(fileReport, rid),
           q(
-            `SELECT g.id,g.email,g.created,ARRAY(SELECT DISTINCT folder FROM investor.assets WHERE id=ANY(g.asset_ids)) as folders,g.expires,g.revoked,g.downloads,g.verified,g.sent,
+            `SELECT g.id,g.email,g.created,ARRAY(SELECT DISTINCT folder FROM investor.assets WHERE id=ANY(g.asset_ids)) as folders,g.all_files,g.expires,g.revoked,g.downloads,g.verified,g.sent,
  count(e.id) FILTER(WHERE e.kind='View')::int views,count(e.id) FILTER(WHERE e.kind='Download')::int downloads_count,
  coalesce(sum(e.seconds),0)::int seconds,max(e.at) FILTER(WHERE e.kind IN ('View','Room visit','Download','Verified')) as last,
  count(e.id) FILTER(WHERE e.kind='Room visit')::int visits,
@@ -469,6 +485,9 @@ async function portal(req, env, room, origin, admin) {
         400,
         "Choose a permission and an expiry between one minute and 90 days from now.",
       );
+      // all: every file shared in this room, now and later. Otherwise only the exact files picked here.
+      const all = b.all === true;
+      guard(!all || !(b.folders?.length || b.pdfs?.length || b.imports?.length), 400);
       const choices = b.folders ?? [];
       guard(
         Array.isArray(choices) && choices.every((v) => typeof v === "string"),
@@ -495,18 +514,18 @@ async function portal(req, env, room, origin, admin) {
       const pdfs=published.filter(f=>selection.includes(f.id+"@"+f.revision)).map(f=>[f.id,f.revision,f.file]);
       guard(pdfs.length===selection.length,409,"Document revisions changed. Review the selection again.");
       guard(!chosen.length||external);
-      guard(pdfs.length||chosen.length,400,"Select published PDFs or approved folders.");
+      guard(all||pdfs.length||chosen.length,400,"Select at least one shared file or folder.");
       const token = random();
       const row = await one(
-        `INSERT INTO investor.grants(room,email,downloads,expires,ticket,asset_ids,pdf_scope)
- SELECT $1,$2,$3,$4,$5,ARRAY(SELECT jsonb_array_elements_text($6::jsonb)::uuid),$7::jsonb WHERE investor.check_room($1,$8,$9) AND NOT EXISTS (SELECT 1 FROM investor.grants WHERE room=$1 AND email=$2 AND created>now()-interval '1 minute' AND (sent IS NOT NULL OR revoked IS NULL))
+        `INSERT INTO investor.grants(room,email,downloads,expires,ticket,asset_ids,pdf_scope,all_files)
+ SELECT $1,$2,$3,$4,$5,ARRAY(SELECT jsonb_array_elements_text($6::jsonb)::uuid),$7::jsonb,$10::boolean WHERE investor.check_room($1,$8,$9) AND NOT EXISTS (SELECT 1 FROM investor.grants WHERE room=$1 AND email=$2 AND created>now()-interval '1 minute' AND (sent IS NOT NULL OR revoked IS NULL))
  AND (SELECT count(*) FROM investor.grants WHERE room=$1 AND email=$2 AND created>now()-interval '1 minute') < 3 RETURNING id`,
         rid,
         email,
         b.downloads,
         new Date(end).toISOString(),
         await hash(token),
-        JSON.stringify(chosen.map((a) => a.id.slice(4))),JSON.stringify(pdfs),...authority,
+        JSON.stringify(chosen.map((a) => a.id.slice(4))),JSON.stringify(pdfs),...authority,all,
       );
       guard(row, 429, "Wait one minute before inviting again.");
       guard((await one("SELECT investor.check_room($1,$2,$3) ok",rid,...authority)).ok);
@@ -658,7 +677,7 @@ async function portal(req, env, room, origin, admin) {
   guard(cookie);
   const sid = await hash(cookie);
   const g = await one(
-    `SELECT g.id,g.room,g.email,g.downloads,g.pdf_scope,g.expires,g.session_end,g.verification,r.name,p.welcome,p.cover,
+    `SELECT g.id,g.room,g.email,g.downloads,g.pdf_scope,g.all_files,g.expires,g.session_end,g.verification,r.name,p.welcome,p.cover,
     v.id as version,v.revision,v.digest,a.accepted
     FROM (SELECT * FROM investor.grants WHERE ${live}) g
     JOIN "Dataroom" r ON g.room=r.id
@@ -762,8 +781,9 @@ async function portal(req, env, room, origin, admin) {
     428,
     "Accept the current nondisclosure agreement before accessing the room.",
   );
-  const pdfAccess = " AND $2::jsonb @> jsonb_build_array(jsonb_build_array(d.id,p.revision,p.file))";
-  const scope=JSON.stringify(g.pdf_scope??[]);
+  const pdfAccess = " AND ($2::jsonb='true'::jsonb OR $2::jsonb @> jsonb_build_array(jsonb_build_array(d.id,p.revision,p.file)))";
+  const scope=JSON.stringify(g.all_files===true||(g.pdf_scope??[]));
+  const assetAccess = (n) => ` AND a.approved AND EXISTS(SELECT FROM investor.grants own WHERE own.id=$${n} AND own.room=a.room AND (own.all_files OR a.id=ANY(own.asset_ids)))`;
   if (action === "list" && !get) {
     const files = await q(
       "SELECT d.id,d.name,p.pages,folder.path as folder " +
@@ -776,7 +796,7 @@ async function portal(req, env, room, origin, admin) {
         ...(await q(
           "SELECT 'src-'||a.id id,a.name,a.kind,a.folder,a.pages" +
             latest +
-            " AND a.approved AND a.id IN (SELECT unnest(asset_ids) FROM investor.grants WHERE id=$2)",
+            assetAccess(2),
           g.room,
           g.id,
         )),
@@ -798,7 +818,7 @@ async function portal(req, env, room, origin, admin) {
       (await one(
         "SELECT 'src-'||a.id id,a.name,a.room,a.sha,a.pages,a.kind,a.packs" +
           latest +
-          " AND a.approved AND 'src-'||a.id=$2 AND a.id IN (SELECT unnest(asset_ids) FROM investor.grants WHERE id=$3)",
+          " AND 'src-'||a.id=$2" + assetAccess(3),
         g.room,
         b.doc,
         g.id,
