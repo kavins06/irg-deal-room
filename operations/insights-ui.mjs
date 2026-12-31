@@ -532,20 +532,20 @@ export function insightsClient({ root, report, icon, safe, onInvestor }) {
 export const insightsCSS = `
 .irgan{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;color:var(--ink);font-size:14px;font-variant-numeric:tabular-nums;container-type:inline-size}
 .irgan .irgan-block{padding:24px;min-width:0}
-.irgan h2{font-size:18px;line-height:1.35;letter-spacing:-.035em;margin:0;color:var(--ink)}
-.irgan p{color:var(--muted);margin:4px 0 0;font-size:13px}
+.irgan h2{font-size:18px;line-height:1.35;margin:0;color:var(--ink)}
+.irgan p{color:var(--muted);margin:2px 0 0}
 .irgan-heading,.irgan-filters,.irgan-pages{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
 .irgan button,.irgan select{cursor:pointer}
 .irgan button:disabled{opacity:.45;cursor:default}
-.irgan-segment{display:flex;background:var(--bg);padding:3px;border-radius:10px;border:1px solid var(--line);gap:3px}
+.irgan-segment{display:flex;background:#eff0f2;padding:3px;border-radius:8px;gap:2px}
 .irgan-segment button,.irgan-metrics button,.irgan-bars button{font:inherit;border:0;background:none;color:var(--muted);padding:0}
-.irgan-segment button{padding:6px 12px;font-weight:600;font-size:12px;border-radius:7px}
-.irgan-segment [aria-pressed=true]{color:var(--ink);background:var(--panel);box-shadow:0 1px 4px #1017201a}
+.irgan-segment button{padding:6px 12px;font-weight:500;font-size:13px;border-radius:6px}
+.irgan-segment [aria-pressed=true]{color:var(--ink);background:var(--panel)}
 .irgan-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:22px 0 18px}
 .irgan-metrics button{text-align:left;padding:16px 15px;border:1px solid var(--line);border-radius:12px;transition:border-color .2s}
 .irgan-metrics span,.irgan-select,.irgan-search,.irgan-doc,.irgan-empty{display:flex;gap:8px;align-items:center}
 .irgan-metrics span{font-weight:500;font-size:13px}
-.irgan-metrics strong{display:block;font-size:26px;line-height:1.1;margin-top:11px;letter-spacing:-.04em;color:var(--ink)}
+.irgan-metrics strong{display:block;font-weight:400;font-size:28px;line-height:1.1;margin-top:11px;color:var(--ink)}
 .irgan-metrics button:hover,.irgan-metrics [aria-pressed=true]{border-color:var(--accent)}
 .irgan-metrics [aria-pressed=true]{color:var(--accent);background:var(--soft)}
 .irgan-readout{font-size:13px;font-weight:500;min-height:24px;margin-bottom:12px}
@@ -555,27 +555,27 @@ export const insightsCSS = `
 .irgan-x{margin-top:10px}
 .irgan-bars{display:flex;height:164px;background:repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 40px)}
 .irgan-bars button{flex:1;min-width:0;display:grid;justify-items:center;align-items:end;border-radius:4px}
-.irgan-bars button:hover,.irgan-bars button:focus-visible{background:var(--soft)}
-.irgan-bars svg{width:100%;max-width:42px;height:164px;fill:var(--accent);opacity:.56}
-.irgan-bars .irgan-selected svg{opacity:1}
+.irgan-bars button:hover,.irgan-bars button:focus-visible{background:#eff0f2}
+.irgan-bars svg{width:100%;max-width:42px;height:164px;fill:#8fbd45}
+.irgan-bars .irgan-selected svg{fill:var(--accent)}
 .irgan .irgan-note{font-size:12px;margin-top:18px}
-.irgan-select,.irgan-search{border:1px solid var(--line);border-radius:9px;color:var(--muted);padding:0 10px;background:var(--panel);max-width:100%}
-.irgan-select select,.irgan-search input{font:inherit;font-size:13px;color:var(--ink);background:var(--panel);min-height:36px;min-width:0;padding:0;border:none;border-radius:6px}
+.irgan-select,.irgan-search{border:1px solid var(--field);border-radius:6px;color:var(--muted);padding:0 10px;background:var(--panel);max-width:100%}
+.irgan-select select,.irgan-search input{font:inherit;font-size:13px;color:var(--ink);background:var(--panel);min-height:38px;min-width:0;padding:0;border:none;border-radius:6px}
 .irgan-search{flex:1;min-width:min(218px,100%)}
 .irgan-search input{width:100%}
 .irgan-search input::placeholder{color:var(--muted)}
 .irgan-filters,.irgan-scroll,.irgan-pages,.irgan-expand{margin-top:18px}
 .irgan-scroll{overflow:auto}
-.irgan table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap;color:var(--ink)}
+.irgan table{width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap;color:var(--ink)}
 .irgan th,.irgan td{padding:14px 12px;border-bottom:1px solid var(--line);text-align:left}
-.irgan th{font-size:12px;color:var(--muted);background:var(--bg);font-weight:550}
+.irgan th{font-size:13px;color:var(--muted);background:var(--bg);font-weight:500}
 .irgan th:first-child{border-radius:7px 0 0 0}
 .irgan th:last-child{border-radius:0 7px 0 0}
 .irgan tr:hover td{background:var(--bg)}
 .irgan-docs td:not(:first-child),.irgan-docs th:not(:first-child){text-align:right}
 .irgan-doc>svg{color:var(--accent)}
 .irgan-doc span,.irgan-doc button,.irgan-title{display:block;text-overflow:ellipsis;overflow:hidden;max-width:245px}
-.irgan-link{font:inherit;font-weight:700;color:var(--accent);text-align:left}
+.irgan-link{font:inherit;font-weight:500;color:var(--accent);text-align:left}
 .irgan-link:hover,.irgan-link:focus-visible{text-decoration:underline;text-underline-offset:3px}
 .irgan-heat{scroll-margin-top:86px}
 .irgan-pdf{max-width:min(100%,360px)}
@@ -591,38 +591,33 @@ export const insightsCSS = `
 .irgan-summary{display:flex;flex-wrap:wrap;gap:12px 30px;margin-bottom:20px;color:var(--muted);font-size:12px}
 .irgan-summary b{display:block;font-size:15px;color:var(--ink);margin-top:4px}
 .irgan-cells{display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:6px;padding:5px;margin:-5px}
-.irgan-cell{font-size:12px;font-weight:750;line-height:1;border-radius:7px;min-height:36px;border:1px solid transparent}
+.irgan-cell{font-size:13px;font-weight:500;line-height:1;border-radius:6px;min-height:36px;border:1px solid transparent}
 .irgan [data-tone=none]{color:var(--muted);border:1px dashed var(--line);background:var(--bg)}
-.irgan [data-tone="0"]{background:var(--soft)}
-.irgan [data-tone="1"]{background:#e9edf1;color:#1a3b22}
-.irgan [data-tone="2"]{background:#c5ccd5;color:#18381d}
-.irgan [data-tone="3"]{background:#98a4b3;color:#102116}
-.irgan [data-tone="4"]{background:#576370;color:white}
-.irgan [data-tone="5"]{background:#252c34;color:white}
-html[data-theme=dark] .irgan [data-tone="1"]{background:#363d47;color:white}
-html[data-theme=dark] .irgan [data-tone="2"]{background:#555f6c;color:white}
-html[data-theme=dark] .irgan [data-tone="3"]{background:#a7b1bc;color:#102116}
-html[data-theme=dark] .irgan [data-tone="4"]{background:#c3cbd4;color:#102116}
-html[data-theme=dark] .irgan [data-tone="5"]{background:#e4e8ee;color:#102116}
-.irgan-cell:hover{box-shadow:0 0 0 1px var(--accent)}
+.irgan [data-tone="0"]{background:#eff0f2}
+.irgan [data-tone="1"]{background:#e3efcf;color:var(--ink)}
+.irgan [data-tone="2"]{background:#c3dd95;color:var(--ink)}
+.irgan [data-tone="3"]{background:#8fbd45;color:var(--ink)}
+.irgan [data-tone="4"]{background:#4a7a0b;color:white}
+.irgan [data-tone="5"]{background:#0a2e0e;color:white}
+.irgan-cell:hover{box-shadow:0 0 0 1px var(--ink)}
 .irgan-cell[aria-pressed=true]{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--ink)}
 .irgan .irgan-legend{gap:14px;margin-top:15px}
 .irgan-legend span{gap:5px}
-.irgan-focus{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px 16px;position:sticky;top:88px}
+.irgan-focus{background:var(--bg);border-radius:10px;padding:14px 16px;position:sticky;top:88px}
 .irgan-step{gap:5px}
 .irgan-step b{margin-right:auto;font-size:15px}
-.irgan-step button{padding:5px;display:grid;place-content:center;background:var(--panel);border:1px solid var(--line);border-radius:7px}
-.irgan-inspect dl,.irgan-inspect p{font-size:12px;margin:12px 0 0}
+.irgan-step button{padding:5px;display:grid;place-content:center;background:var(--panel);border:1px solid var(--line);border-radius:6px}
+.irgan-inspect dl,.irgan-inspect p{font-size:13px;margin:12px 0 0}
 .irgan-inspect dl{display:grid;gap:6px}
 .irgan-inspect dl>div{display:flex;justify-content:space-between;gap:8px}
 .irgan-inspect dt{color:var(--muted)}
-.irgan-inspect dd{margin:0;font-weight:750}
+.irgan-inspect dd{margin:0;font-weight:500}
 .irgan-inspect p{border-top:1px solid var(--line);padding-top:10px}
 .irgan-inspect strong{color:var(--accent)}
 .irgan-doc div{min-width:132px}
 .irgan-doc div svg{display:block;margin-top:6px}
-.irgan-sorted{font-weight:650;color:var(--accent)}
-.irgan-pill{display:inline-block;padding:4px 9px;color:var(--accent);background:var(--soft);border-radius:20px;font-size:12px;font-weight:550}
+.irgan-sorted{font-weight:500;color:var(--accent)}
+.irgan-pill{display:inline-block;padding:4px 9px;color:var(--accent);background:var(--soft);border-radius:6px;font-size:13px;font-weight:500}
 .irgan-pages{justify-content:flex-end;font-size:13px;color:var(--muted)}
 .irgan-pages span{margin-right:auto}
 .irgan-pages .btn{padding:7px}
@@ -633,7 +628,7 @@ html[data-theme=dark] .irgan [data-tone="5"]{background:#e4e8ee;color:#102116}
 .irgan-scroll tr{padding:12px 0;border-bottom:1px solid var(--line)}
 .irgan-scroll tr td,.irgan-scroll tr td:not(:first-child){display:flex;justify-content:space-between;gap:10px;padding:4px 0;border:0;overflow-wrap:anywhere;text-align:right}
 .irgan-scroll td:not(:first-child)::before{content:attr(data-label);color:var(--muted);flex:none;font-weight:400}
-.irgan-scroll tr td:first-child{font-weight:650;text-align:left;padding-bottom:8px}
+.irgan-scroll tr td:first-child{font-weight:500;text-align:left;padding-bottom:8px}
 .irgan-scroll .irgan-link,.irgan-scroll .irgan-title,.irgan-scroll .irgan-doc span,.irgan-scroll .irgan-doc button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .irgan-scroll .irgan-doc div{min-width:0}
 

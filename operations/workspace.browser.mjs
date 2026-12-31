@@ -239,7 +239,7 @@ try {
     if (!result) errors.push("unexpected " + action);
     return route.fulfill({ json: result || {} });
   });
-  await page.addInitScript(()=>localStorage.setItem("irg.theme","light"))
+  await page.addInitScript(()=>localStorage.setItem("irg.theme","dark"))
   await page.goto("https://example.invalid/access#r0/settings");
   await page.waitForSelector("#welcome");
   assert.equal(await page.locator("#nda-edit,[data-role-action]").count(),0);
@@ -272,7 +272,7 @@ try {
   assert.equal(sent.at(-1).pdfs.length,1);
   console.log("PASS whole-room invitation by default, specific files on request");
   console.log("PASS owner-only admin controls, confirmation, default view only, PDFs unselected");
-  for (const width of [1440, 1024, 390, 320]) {
+  for (const width of (process.env.WIDTHS || "1440,1024,390,320").split(",").map(Number)) {
     await page.emulateMedia({colorScheme:width>400?'light':'dark'})
     await page.setViewportSize({ width, height: width > 600 ? 975 : 844 });
     for (const tab of [
@@ -292,7 +292,7 @@ try {
       await page.waitForTimeout(220);
       await page.evaluate(() => document.fonts.ready);
       assert.deepEqual(errors, []);
-      assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme),'dark')
+      assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).colorScheme),'light')
       assert.equal(await page.locator('#theme,[data-act=theme]').count(),0)
       assert.equal(await page.evaluate(()=>typeof window.toggleTheme),'undefined')
       const extra = await page.evaluate(

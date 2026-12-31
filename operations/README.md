@@ -165,10 +165,12 @@ The HTML shell serializes the browser entry functions. Keep them self-contained.
 Run node generate-brand.cjs from operations to regenerate brand.mjs from
 the IRG logo and Lucide icons after installing the open-source dependencies.
 Upload brand/{hero,campus,hall,plant,substation}.webp, logo.svg, favicon.svg,
-manrope-latin.woff2 and newsreader-latin.woff2 with their
-original filenames under portal-brand/ in the FILES bucket. The photography,
-logo and typeface are from the IRG Data Website workspace. Preserve the
-Lucide attribution alongside the source.
+frame6b.webp and inter-tight-latin.woff2 with their original filenames under
+portal-brand/ in the FILES bucket, before activating a version that uses them.
+Leave older fonts in the bucket so a rollback still renders. The photography
+and logo are from the IRG Data Website workspace. Inter Tight is under the SIL
+Open Font License in brand/inter-tight-license.txt. Preserve it and the Lucide
+attribution alongside the source.
 
 ### IRG Data Rooms
 
@@ -233,7 +235,8 @@ Open /access and use Data rooms to switch between cards and rows. Star a room
 to bring it to the top. Ctrl+K or Command+K searches room names and pages,
 plus files and invitations in the current room. The bell lists the latest
 250 events for the selected room. Select Load all activity to include older events. Refresh to check for new events.
-The workspace and investor portal always use dark mode.
+The workspace and investor portal always use the light design. Colors, type and
+shared controls are the variables and rules in sharedCSS in portal-ui.mjs.
 Favorites, last chart range and read markers are local to this browser.
 
 Room settings controls the cover shown to verified investors and the welcome
