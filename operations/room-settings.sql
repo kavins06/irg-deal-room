@@ -1,4 +1,12 @@
--- Room renaming. Run as the migration owner before the Worker that uses it. It only adds a function.
+-- Room settings: rename a room, use your own cover photo, pick the cover color.
+-- Run as the migration owner before the Worker that uses it. The previous Worker keeps working.
+-- A cover is one of the built-in names, or the SHA-256 of a photo stored in FILES under portal-covers/<room>/.
+ALTER TABLE investor.appearance DROP CONSTRAINT appearance_cover_check, ADD CONSTRAINT appearance_cover_check
+ CHECK (cover IN ('hero','plant','hall','campus','substation','frame6b') OR cover ~ '^[0-9a-f]{64}$');
+-- The color block beside the photo. The shades are in sharedCSS, all dark enough for white text.
+ALTER TABLE investor.appearance ADD COLUMN color text NOT NULL DEFAULT 'green'
+ CHECK (color IN ('green','navy','teal','plum','rust','charcoal'));
+GRANT INSERT(color),UPDATE(color) ON investor.appearance TO irg_portal;
 -- The runtime roles still cannot update "Dataroom": this changes the name and nothing else.
 CREATE FUNCTION investor.rename_room(rid text, uid text, generation uuid, title text)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$

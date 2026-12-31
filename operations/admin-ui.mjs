@@ -684,8 +684,12 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
   }
 
   const covers = ["hero", "campus", "hall", "plant", "substation", "frame6b"];
+  const colors = ["green", "navy", "teal", "plum", "rust", "charcoal"];
+  const ownCover = (r) => /^[0-9a-f]{64}$/.test(r.cover);
   const photo = (r) =>
-    "/brand/" + (covers.includes(r.cover) ? r.cover : "hero") + ".webp";
+    ownCover(r)
+      ? `/access?action=cover&room=${encodeURIComponent(r.id)}&v=${r.cover}`
+      : "/brand/" + (covers.includes(r.cover) ? r.cover : "hero") + ".webp";
   function preference(k, v) {
     try {
       if (v === undefined) return localStorage.getItem("irg." + k);
@@ -704,7 +708,7 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
     const active = people.filter((p) =>
       ["Verified", "Invited"].includes(state(p)),
     ).length;
-    root.innerHTML = `<section class="wd-cover"><img src="${photo(current)}" alt=""><div>
+    root.innerHTML = `<section class="wd-cover" data-color="${safe(current.color)}"><img src="${photo(current)}" alt=""><div>
  <h1>${safe(current.name)}</h1><p>${files.length} document${files.length === 1 ? "" : "s"} &nbsp; · &nbsp; ${active} active invitation${active === 1 ? "" : "s"}</p></div><div>${button("documents", "Documents", "folder-open", "")}${button("invite", "Invite investor", "user-plus", "primary")}</div></section>
  <div class="wd-grid"><section class="card wd-plot"><div class="ir-row wd-heading"><h2>Room activity</h2><div class="wd-tabs">${[7, 30, 90].map((n) => `<button data-days="${n}">${n}d</button>`).join("")}</div></div>
  <div id="wd-values"></div><div id="wd-chart"></div><div class="ir-row wd-link"><small>Daily totals · UTC</small><button data-act="analytics">View analytics ${icon("arrow-up-right", 15)}</button></div></section>
@@ -969,8 +973,34 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
     pen.putImageData(image, 4 - left, 4 - top);
     return canvas.toDataURL("image/png");
   }
+  // Draws a chosen photo as a 16:9 cover. Drawing it again leaves location and camera details behind.
+  async function coverEditor(file) {
+    if (file.size > 40e6) throw Error("Use a photo of up to 40 MB.");
+    const source = await createImageBitmap(file).catch(() => {
+      throw Error("This file could not be read as a photo. Use a JPEG, PNG or WebP photo.");
+    });
+    const { width, height } = source;
+    const w = Math.min(width, (height * 16) / 9), h = (w * 9) / 16;
+    if (w < 800) throw Error("This photo is too small. Use one at least 800 pixels wide.");
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.min(1600, Math.round(w));
+    canvas.height = Math.round((canvas.width * 9) / 16);
+    const pen = canvas.getContext("2d");
+    pen.imageSmoothingQuality = "high";
+    return {
+      canvas,
+      // Which way the frame can move over the photo, if at all.
+      moves: width - w > 8 ? "left to right" : height - h > 8 ? "top to bottom" : "",
+      place(part) {
+        pen.fillStyle = "#fff";
+        pen.fillRect(0, 0, canvas.width, canvas.height);
+        pen.drawImage(source, (width - w) * part, (height - h) * part, w, h, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL("image/jpeg", 0.8);
+      },
+    };
+  }
   function settings(root) {
-    root.innerHTML = `<section class="card ir-settings"><h2>Investor experience</h2><p>Choose the name, cover and welcome message for this room. If you share an interactive map (.html) in Documents, investors see it at the top of the room after they sign the NDA. The room list keeps the cover.</p><form id="welcome"><label>Room name<input name="name" maxlength="90" required value="${safe(current.name)}"><small>Investors see the new name right away. NDAs already signed keep the name they were signed with.</small></label><div class="wd-preview" style="--photo:url(${photo(current)})">${safe(current.name)}</div><div class="wd-covers">${covers.map((c) => `<label title="${c}"><input type="radio" name="cover" value="${c}" aria-label="${c}" ${(current.cover || "hero") === c ? "checked" : ""}><img alt="" src="/brand/${c}.webp"></label>`).join("")}</div><label>Welcome message<textarea maxlength="220" rows="4" placeholder="Welcome to your data room.">${safe(current.welcome)}</textarea></label><button class="btn primary">Save changes</button></form></section><section class="card ir-settings"><h2>Room access</h2><p>Invitation only · Email verification · Two-hour sessions</p>${button("investors", "Manage access", "users")}</section><section class="card ir-settings"><h2>Workspace</h2><p>IRG Data &amp; Power · ${external ? "Invitation only" : "Private staging"}</p><a class="btn" href="https://github.com/kavins06/irg-deal-room" target="_blank" rel="noopener">Source code (AGPL) ${icon("external-link", 15)}</a></section>`;
+    root.innerHTML = `<section class="card ir-settings"><h2>Investor experience</h2><p>Choose the name, cover photo, color and welcome message for this room. If you share an interactive map (.html) in Documents, investors see it at the top of the room after they sign the NDA. The room list keeps the cover.</p><form id="welcome"><label>Room name<input name="name" maxlength="90" required value="${safe(current.name)}"><small>Investors see the new name right away. NDAs already signed keep the name they were signed with.</small></label><div class="wd-preview" data-color="${safe(current.color)}" style="--photo:url(${safe(photo(current))})">${safe(current.name)}</div><div class="wd-covers">${covers.map((c) => `<label title="${c}"><input type="radio" name="cover" value="${c}" aria-label="${c}" ${(current.cover || "hero") === c ? "checked" : ""}><img alt="" src="/brand/${c}.webp"></label>`).join("")}<label title="Your photo" id="own-cover" ${ownCover(current) ? "" : "hidden"}><input type="radio" name="cover" value="${ownCover(current) ? current.cover : ""}" aria-label="Your photo" ${ownCover(current) ? "checked" : ""}><img alt="" ${ownCover(current) ? `src="${safe(photo(current))}"` : ""}></label></div><label class="btn wd-upload">${icon("upload", 16)} Upload your own photo<input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label><label id="cover-move" hidden>Move the photo <span></span><input type="range" name="move" min="0" max="100" value="50"></label><small>Investors see the cover in their room list before they sign the NDA, so do not use a photo that gives away anything confidential. Location and camera details are removed.</small><fieldset class="wd-colors"><legend>Cover color</legend>${colors.map((c) => `<label title="${c}" data-color="${c}"><input type="radio" name="color" value="${c}" aria-label="${c}" ${(current.color || "green") === c ? "checked" : ""}></label>`).join("")}</fieldset><label>Welcome message<textarea maxlength="220" rows="4" placeholder="Welcome to your data room.">${safe(current.welcome)}</textarea></label><button class="btn primary">Save changes</button></form></section><section class="card ir-settings"><h2>Room access</h2><p>Invitation only · Email verification · Two-hour sessions</p>${button("investors", "Manage access", "users")}</section><section class="card ir-settings"><h2>Workspace</h2><p>IRG Data &amp; Power · ${external ? "Invitation only" : "Private staging"}</p><a class="btn" href="https://github.com/kavins06/irg-deal-room" target="_blank" rel="noopener">Source code (AGPL) ${icon("external-link", 15)}</a></section>`;
     root.className = "wd-settings";
     const nda = report.nda,
       room = current.id;
@@ -1008,24 +1038,66 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
           toast("Updated NDA for all workspace rooms.");
         });
       };
-    $("#welcome").onchange = () => {
-      $(".wd-preview").textContent = $("#welcome").elements.name.value;
+    let own = null;
+    const show = () => {
+      const { name, cover, color } = $("#welcome").elements;
+      $(".wd-preview").dataset.color = color.value;
+      $(".wd-preview").textContent = name.value;
+      $("#cover-move").hidden = !(own?.moves && cover.value === "new");
       $(".wd-preview").style.setProperty(
         "--photo",
-        "url(" + photo({ cover: $("#welcome").elements.cover.value }) + ")",
+        "url(" + (cover.value === "new" ? own.url : photo({ id: room, cover: cover.value })) + ")",
       );
+    };
+    const place = () => {
+      own.url = own.place($("#welcome").elements.move.value / 100);
+      $("#own-cover img").src = own.url;
+      show();
+    };
+    $("#welcome").onchange = show;
+    $("#welcome").elements.move.oninput = place;
+    $("#welcome").elements.photo.onchange = async (e) => {
+      e.stopPropagation();
+      const input = e.currentTarget, file = input.files[0];
+      if (!file) return;
+      try {
+        const next = await coverEditor(file);
+        if (!input.isConnected) return;
+        own = next;
+        const tile = $("#own-cover"), radio = tile.querySelector("input");
+        tile.hidden = false;
+        radio.value = "new";
+        radio.checked = true;
+        $("#cover-move span").textContent = own.moves;
+        $("#welcome").elements.move.value = 50;
+        place();
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        input.value = "";
+      }
     };
     $("#welcome").onsubmit = async (e) => {
       e.preventDefault();
       try {
         const welcome = $("#welcome textarea").value;
-        const { cover: { value: cover }, name: { value } } = e.currentTarget.elements,
+        const { cover: { value: choice }, name: { value }, color: { value: color } } = e.currentTarget.elements,
           room = current,
           renamed = value !== room.name,
           name = renamed ? value.trim().replace(/\s+/g, " ") : value;
-        await api("welcome", { room: room.id, welcome, cover, name: renamed ? name : undefined });
-        Object.assign(room, { welcome, cover, name });
-        if (renamed && room === current && tab === "settings") await render();
+        let cover = choice;
+        if (choice === "new") {
+          const body = await new Promise((done) => own.canvas.toBlob(done, "image/jpeg", 0.85));
+          const res = await fetch("/access?" + new URLSearchParams({ action: "cover", room: room.id }), {
+            method: "POST", headers: { "Content-Type": "image/jpeg" }, body,
+          });
+          const saved = await res.json();
+          if (!res.ok) throw Error(saved.error || "Could not save the photo.");
+          cover = saved.cover;
+        }
+        await api("welcome", { room: room.id, welcome, cover, color, name: renamed ? name : undefined });
+        Object.assign(room, { welcome, cover, color, name });
+        if ((renamed || choice === "new") && room === current && tab === "settings") await render();
         toast("Room settings saved.");
       } catch (e) {
         toast(e.message);
@@ -1404,10 +1476,21 @@ summary{cursor:pointer}
 .wd-settings{display:grid;gap:20px;align-items:start}
 .wd-preview{position:relative;display:flex;align-items:center;background:var(--forest);color:#fff;border-radius:12px;overflow:hidden;min-height:168px;padding:24px calc(44% + 16px) 24px 28px;font-size:26px;line-height:1.2;overflow-wrap:anywhere}
 .wd-preview:after{content:"";position:absolute;inset:0 0 0 auto;width:44%;background:var(--photo) center/cover}
-.wd-covers{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:14px 0 22px}
+.wd-covers{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));gap:10px;margin:14px 0 16px}
 .wd-covers label{position:relative;margin:0!important;cursor:pointer}
 .wd-covers input[type=radio]{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;margin:0}
 .wd-covers img{display:block;width:100%;height:62px;object-fit:cover;border-radius:6px}
+.wd-colors{border:0;padding:0;margin:20px 0 0;display:flex;flex-wrap:wrap;gap:12px}
+.wd-colors legend{font-weight:500;padding:0;margin-bottom:8px}
+.ir-settings .wd-colors label{margin:0}
+.wd-colors input{appearance:none;display:block;width:40px;height:40px;margin:0;border-radius:50%;background:var(--forest);cursor:pointer}
+.wd-colors input:checked{outline:2px solid var(--accent);outline-offset:3px}
+.wd-colors input:focus-visible{outline:3px solid #458fff;outline-offset:3px}
+.ir-settings .wd-upload{display:inline-flex;position:relative;margin:0 0 4px}
+.wd-upload input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;font-size:0}
+.wd-upload:focus-within{outline:2px solid #458fff;outline-offset:2px}
+#cover-move input{display:block;width:100%;margin-top:8px;accent-color:var(--accent)}
+.ir-settings form>small{display:block;color:var(--muted);margin-top:8px}
 .wd-covers input:checked+img{outline:2px solid var(--accent);outline-offset:2px}
 .wd-covers input:focus-visible+img{outline:3px solid #458fff;outline-offset:2px}
 

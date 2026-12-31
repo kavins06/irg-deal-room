@@ -61,7 +61,7 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   const receipts = await earlier();
   await db.query(readFileSync(new URL("./deal-nda.sql",import.meta.url),"utf8"));
   assert.deepEqual(await earlier(), receipts);
-  await db.query(readFileSync(new URL("./rename-room.sql",import.meta.url),"utf8"));
+  await db.query(readFileSync(new URL("./room-settings.sql",import.meta.url),"utf8"));
   await db.query("set role irg_portal");
   async function seed(sql,params){
     await db.query("RESET ROLE");
@@ -773,6 +773,40 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
   assert.equal(kept[0].deal, "Project Six");
   assert.match(kept[0].terms, /on Project Six\./);
   await admin("welcome", { room: "b", ...look });
+  // Own cover photo: cleaned on the server, tied to its room, shown to invited investors only.
+  const segment = (marker, data) => Buffer.concat([Buffer.from([255, marker, (data.length + 2) >> 8, (data.length + 2) & 255]), data]);
+  const jpeg = (w, h) => Buffer.concat([Buffer.from([255, 216]), segment(0xe0, Buffer.from("JFIF\0")), segment(0xe1, Buffer.from("Exif\0\0GPS-SECRET")),
+    segment(0xfe, Buffer.from("GPS-COMMENT")), segment(0xc0, Buffer.from([8, h >> 8, h & 255, w >> 8, w & 255, 3])), segment(0xda, Buffer.from([1])), Buffer.from([1, 2, 3, 255, 217])]);
+  const covers = new Map(), files = env.FILES;
+  env.FILES = { ...files, put: async (k, v) => covers.set(k, v), head: async (k) => covers.has(k) ? {} : null, get: async (k) => covers.has(k) ? { body: covers.get(k) } : null };
+  const uploadCover = async (id, body, status = 200) => {
+    const res = await servePortal(new Request(origin + "/access?" + new URLSearchParams({ action: "cover", room: id }), { method: "POST", body,
+      headers: { Origin: origin, "Content-Type": "image/jpeg", "Content-Length": String(body.length), "X-IRG-Entry": "https://dealroom.irgdata.com", "X-IRG-Gateway": key } }), env, room, origin, true);
+    assert.equal(res.status, status);
+    return res.json();
+  };
+  for (const bad of [Buffer.from("<svg/>"), Buffer.from([255, 216, 255]), jpeg(200, 100), jpeg(9000, 5000), jpeg(1600, 900).subarray(0, 40), Buffer.alloc(3000001, 255)]) await uploadCover("b", bad, 400);
+  await uploadCover("x", jpeg(1600, 900), 403);
+  const { cover } = await uploadCover("b", jpeg(1600, 900));
+  assert.match(cover, /^[0-9a-f]{64}$/);
+  assert.equal(covers.size, 1);
+  assert.doesNotMatch(Buffer.from([...covers.values()][0]).toString("latin1"), /GPS|Exif/);
+  await admin("welcome", { room: "a", welcome: "", cover }, 400);
+  await admin("welcome", { room: "b", welcome: "", cover: "f".repeat(64) }, 400);
+  await admin("welcome", { room: "b", welcome: "", cover, color: "red" }, 400);
+  await admin("welcome", { room: "b", welcome: "", cover, color: "navy" });
+  await admin("welcome", { room: "b", welcome: "", cover });
+  const painted = await call("list", { room: "b" });
+  assert.deepEqual([painted.color, painted.cover], ["navy", cover]);
+  assert.equal((await call("rooms")).rooms.find((r) => r.id === "b").cover, cover);
+  await call("cover", { room: "b" }, 200, false, true);
+  await call("cover", { room: "a" }, 404, false, true);
+  await call("cover", { room: "x" }, 403, false, true);
+  await call("cover", { room: "b" }, 200, true, true);
+  await admin("welcome", { room: "b", ...look });
+  await call("cover", { room: "b" }, 404, false, true);
+  env.FILES = files;
+  console.log("PASS own cover photo: format, size, metadata removed, room boundaries, invited investors only");
   assert.equal((await call("rooms")).rooms.find((r) => r.id === "b").name, "Project Seven");
   assert.equal((await admin("adminAccess", { room: "b" })).history.filter((h) => h.operation === "renamed")[0].target, "Project Six → Project Seven");
   await db.query("SAVEPOINT s");

@@ -169,6 +169,11 @@ export function investorClient() {
   }
   const day = (value) =>
     new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const builtIn = ["hero", "campus", "substation", "frame6b", "hall", "plant"];
+  const coverURL = (id, cover) =>
+    /^[0-9a-f]{64}$/.test(cover)
+      ? `/investor?action=cover&amp;room=${encodeURIComponent(id)}&amp;v=${cover}`
+      : `/brand/${builtIn.includes(cover) ? cover : "hero"}.webp`;
   async function rooms() {
     const data = await api("rooms");
     access = data;
@@ -177,7 +182,7 @@ export function investorClient() {
       ${data.rooms.length ? `<p>Each deal has its own nondisclosure agreement. You sign it once, the first time you open the room.</p>
       <div class="iv-rooms">${data.rooms
         .map(
-          (r) => `<a class="iv-roomcard" href="#room/${esc(r.id)}"><img src="/brand/${esc(r.cover)}.webp" alt=""><div><h2>${esc(r.name)}</h2>
+          (r) => `<a class="iv-roomcard" href="#room/${esc(r.id)}"><img src="${coverURL(r.id, r.cover)}" alt=""><div><h2>${esc(r.name)}</h2>
           <span class="iv-state${r.signed ? " signed" : ""}">${i(r.signed ? "file-text" : "lock", 15)} ${r.signed ? "NDA signed" : "NDA required"}</span>
           <small>${r.downloads ? "View and download" : "View only"} · Until ${day(r.expires)}</small></div></a>`,
         )
@@ -340,11 +345,7 @@ export function investorClient() {
     timer(access.session);
     const { name, expires, downloads, files } = access;
     const end = new Date(expires);
-    const cover = ["hero", "campus", "substation", "frame6b", "hall", "plant"].includes(
-      access.cover,
-    )
-      ? access.cover
-      : "hero";
+    const cover = coverURL(room, access.cover);
     // The first shared web page runs at the top of the room, over the cover photo.
     const map = files
       .filter((f) => f.kind === "html")
@@ -393,12 +394,12 @@ export function investorClient() {
       .join("");
     layout(`<main class="iv-wrap iv-room">
       <a class="iv-back" href="#">${i("arrow-left", 16)} Your deal rooms</a>
-      <section class="iv-mandate${map ? " has-map" : ""}">
+      <section class="iv-mandate${map ? " has-map" : ""}" data-color="${esc(access.color)}">
         <div><h1>${esc(name)}</h1>${access.welcome ? "<p>" + esc(access.welcome) + "</p>" : ""}
         <dl><div><dt>Access</dt><dd>${downloads ? "View and download" : "View only"}</dd></div>
         <div><dt>Expires</dt><dd><time datetime="${end.toISOString()}">${esc(end.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }))}</time></dd></div>
         <div><dt>NDA signed ${day(access.signed)}</dt><dd><a href="/investor?action=nda&amp;room=${encodeURIComponent(room)}">Your copy</a> · <a href="/investor?action=nda&amp;part=certificate&amp;room=${encodeURIComponent(room)}">Certificate</a></dd></div></dl></div>
-        ${map ? `<div class="iv-map"><img src="/brand/${cover}.webp" alt=""><iframe sandbox="allow-scripts" title="Interactive map of ${esc(name)}" src="/investor?action=map&amp;room=${encodeURIComponent(room)}&amp;doc=${encodeURIComponent(map.id)}"></iframe></div>` : cover === "frame6b" ? '<div class="iv-rotor"><img src="/brand/frame6b.webp" alt="GE Frame 6B gas turbine rotor on a balancing stand"></div>' : `<img src="/brand/${cover}.webp" alt="">`}
+        ${map ? `<div class="iv-map"><img src="${cover}" alt=""><iframe sandbox="allow-scripts" title="Interactive map of ${esc(name)}" src="/investor?action=map&amp;room=${encodeURIComponent(room)}&amp;doc=${encodeURIComponent(map.id)}"></iframe></div>` : access.cover === "frame6b" ? '<div class="iv-rotor"><img src="/brand/frame6b.webp" alt="GE Frame 6B gas turbine rotor on a balancing stand"></div>' : `<img src="${cover}" alt="">`}
       </section>
       <section class="iv-catalog">
       <nav aria-label="Browse by folder" id="folders">

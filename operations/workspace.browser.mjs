@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 
 import { sourceResponse } from "./imports.mjs";
 import { portalHTML } from "./portal-ui.mjs";
+import { coverPhoto } from "./portal.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright-core");
 const day = (n) => new Date(Date.now() - 86400000 * n).toISOString();
@@ -105,7 +106,7 @@ try {
     document.body.dataset.reach = reach;
     fetch("/investor").then(() => document.body.dataset.net = "open", () => document.body.dataset.net = "blocked");
     ${ready ? 'parent.postMessage("irg-map-ready", "*")' : ""}</script>`;
-  let roomMap = "";
+  let roomMap = "", ownPhoto = null;
   let signed = true, superAdmin=false, assigned=false;
   const agreement = {
     terms,
@@ -130,6 +131,12 @@ try {
       url = new URL(req.url()),
       p = url.pathname;
     if (p.startsWith("/brand/")) return route.fulfill({ path: "." + p });
+    if (url.searchParams.get("action") === "cover") {
+      if (req.method() === "GET") return route.fulfill({ contentType: "image/jpeg", body: ownPhoto });
+      assert.equal(req.headers()["content-type"], "image/jpeg");
+      ownPhoto = req.postDataBuffer();
+      return route.fulfill({ json: { cover: "c".repeat(64) } });
+    }
     if (url.searchParams.get("action") === "map") {
       const env = { VAULT: { get: async () => ({ body: roomMap }) } };
       const res = await sourceResponse(null, env, { room: "r0", sha: "0", kind: "html" }, "map");
@@ -287,6 +294,39 @@ try {
   await page.fill("#welcome [name=name]", rooms[0].name);
   await page.click("#welcome .btn.primary");
   await page.waitForFunction((name) => document.querySelector(".ir-switch span").textContent === name, rooms[0].name);
+  // Own cover: a tall photo with a location in it, framed by hand, then saved.
+  const tall = process.env.COVER_TEST ? readFileSync(process.env.COVER_TEST) : await page.evaluate(() => {
+    const c = Object.assign(document.createElement("canvas"), { width: 1200, height: 1500 }), p = c.getContext("2d");
+    p.fillStyle = "#f00"; p.fillRect(0, 0, 1200, 750); p.fillStyle = "#00f"; p.fillRect(0, 750, 1200, 750);
+    return c.toDataURL("image/jpeg");
+  }).then((url) => {
+    const plain = Buffer.from(url.split(",")[1], "base64"), exif = Buffer.from("Exif\0\0GPS-SECRET");
+    return Buffer.concat([plain.subarray(0, 2), Buffer.from([255, 0xe1, 0, exif.length + 2]), exif, plain.subarray(2)]);
+  });
+  await page.setInputFiles("[name=photo]", { name: "notes.txt", mimeType: "image/png", buffer: Buffer.from("no") });
+  await page.getByText("could not be read as a photo").waitFor();
+  await page.setInputFiles("[name=photo]", { name: "site.jpg", mimeType: "image/jpeg", buffer: tall });
+  await page.waitForSelector("#cover-move:not([hidden])");
+  assert.match(await page.locator("#cover-move").innerText(), /top to bottom/);
+  await page.locator("[name=move]").fill("100");
+  await page.check("[name=color][value=navy]");
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + "/cover.png", fullPage: true });
+  await page.click("#welcome .btn.primary");
+  await page.waitForSelector("#own-cover:not([hidden]) input[value^=ccc]:checked", { state: "attached" });
+  assert.deepEqual([sent.at(-1).cover, sent.at(-1).color], ["c".repeat(64), "navy"]);
+  assert(!ownPhoto.includes("GPS-SECRET"));
+  assert.ok(await coverPhoto(ownPhoto));
+  const drawn = await page.evaluate(async (data) => {
+    const b = await createImageBitmap(await (await fetch(data)).blob());
+    return [b.width, b.height];
+  }, "/access?action=cover&room=r0");
+  assert.deepEqual(drawn, process.env.COVER_TEST ? [1600, 900] : [1200, 675]);
+  if (!process.env.COVER_TEST) assert.deepEqual(await page.evaluate(() => {
+    const c = Object.assign(document.createElement("canvas"), { width: 9, height: 9 }), p = c.getContext("2d");
+    p.drawImage(document.querySelector("#own-cover img"), 0, 0, 9, 9);
+    return [...p.getImageData(4, 4, 1, 1).data].map((v) => Math.round(v / 255));
+  }), [0, 0, 1, 1]);
+  Object.assign(rooms[0], { cover: "c".repeat(64), color: "navy" });
   await page.click("#nda-edit");
   const scan = process.env.SIGNATURE_TEST ? readFileSync(process.env.SIGNATURE_TEST) : Buffer.from((await page.evaluate(() => {
     const c = Object.assign(document.createElement("canvas"), { width: 200, height: 80 }), p = c.getContext("2d");
