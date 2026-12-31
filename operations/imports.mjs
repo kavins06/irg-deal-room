@@ -1,7 +1,8 @@
 import { managed } from "./room-access.mjs";
 // Every key is room-scoped, immutable and checksum-validated by R2.
 const hex = /^[a-f0-9]{64}$/;
-const allowed = ["pdf", "docx", "xlsx", "jpg", "jpeg", "png", "mp4"];
+// html, kml and geojson are only ever sent as attachments. Never serve them inline.
+const allowed = ["pdf", "docx", "xlsx", "jpg", "jpeg", "png", "mp4", "html", "kml", "geojson"];
 const check = (ok, status = 400) => {
   if (!ok) throw new Response(null, { status });
 };
