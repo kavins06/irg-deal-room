@@ -9,7 +9,11 @@ export default {
     if (url.protocol !== "https:")
       return Response.redirect(site + url.pathname + url.search, 308);
     if (url.pathname === "/" && request.method === "GET")
-      return Response.redirect(site + "/access", 302);
+      return Response.redirect(
+        // The team keeps landing in the workspace. Everyone else signs in as an investor.
+        site + (/(?:^|;\s*)__Host-irg-admin=/.test(request.headers.get("Cookie")) ? "/access" : "/investor"),
+        302,
+      );
     const headers = new Headers(request.headers);
     const origin = headers.get("Origin");
     if (origin && origin !== site && !["GET", "HEAD"].includes(request.method))
@@ -19,6 +23,8 @@ export default {
     headers.delete("X-Forwarded-Host");
     headers.set("X-IRG-Entry", site);
     headers.delete("X-IRG-Gateway");
+    // Recorded with a signature. Always overwritten, so a visitor cannot choose it.
+    headers.set("X-IRG-Client", request.headers.get("CF-Connecting-IP") || "");
     if (
       env.IRG_GATEWAY_KEY &&
       (["/access", "/investor", "/login"].includes(url.pathname) ||

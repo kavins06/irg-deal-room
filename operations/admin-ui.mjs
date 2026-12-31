@@ -576,6 +576,7 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
     if (!p) return;
     const active = ["Invited", "Verified"].includes(state(p));
     const receipts = (report.signatures || []).filter((a) => a.grant_id === id);
+    const signed = (report.signed || []).filter((a) => a.email === p.email);
     const room = current.id;
     dialog(
       "Investor profile",
@@ -593,7 +594,8 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
      "",
    )}</div><div class="ir-note">${state(p)} · ${p.downloads ? "View and download" : "View only"} · ${p.all_files ? "Everything shared in this room" : "Specific files only"}<br>Expires ${date(p.expires)}<br>Last active ${date(p.last)}<br>${p.views} views · ${p.downloads_count} downloads${p.folders?.length ? `<br>Imported folders<br>${p.folders.map(safe).join("<br>")}` : ""}</div>
  <div class="ir-row">${button("invite", "Reinvite", "mail")}${active ? button("revoke", "Revoke access", "ban", "ir-danger") : ""}</div>
- <h3>NDA acceptance history</h3>${receipts.map((a, i) => `<button class="wd-item" data-receipt="${i}"><b>${safe(a.signer)} · v${a.revision}</b><small>${date(a.accepted)}</small>${icon("download", 15)}</button>`).join("") || "<p>No acceptance recorded.</p>"}
+ <h3>Signed NDA for this deal</h3>${signed.map((a) => ["nda", "certificate"].map((part) => `<a class="wd-item" href="/access?${safe(new URLSearchParams({ action: "signedNda", room, id: a.id, part }))}"><b>${part === "nda" ? safe(a.signer + (a.organization ? ", " + a.organization : "")) + " · v" + a.revision : "Signing certificate"}</b><small>${date(a.signed)}</small>${icon("download", 15)}</a>`).join("")).join("") || "<p>Not signed yet. The documents stay closed until it is.</p>"}
+ ${receipts.length ? "<h3>Earlier NDA acceptances</h3>" : ""}${receipts.map((a, i) => `<button class="wd-item" data-receipt="${i}"><b>${safe(a.signer)} · v${a.revision}</b><small>${date(a.accepted)}</small>${icon("download", 15)}</button>`).join("")}
  <h3>Activity</h3><div data-history></div>`,
     );
     historyPanel(id);
@@ -936,6 +938,37 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
     }
     try{await draw()}catch{panel.textContent="Unable to load administrator access."}
   }
+  // Keep the ink, drop the paper, trim the margins.
+  async function inkOnly(file) {
+    const photo = await createImageBitmap(file);
+    const scale = Math.min(1100 / photo.width, 360 / photo.height);
+    const canvas = document.createElement("canvas");
+    const pen = canvas.getContext("2d", { willReadFrequently: true });
+    const w = (canvas.width = Math.round(photo.width * scale)),
+      h = (canvas.height = Math.round(photo.height * scale));
+    pen.fillStyle = "#fff";
+    pen.fillRect(0, 0, w, h);
+    pen.imageSmoothingQuality = "high";
+    pen.drawImage(photo, 0, 0, w, h);
+    const image = pen.getImageData(0, 0, w, h), px = image.data;
+    let [left, top, right, bottom] = [w, h, 0, 0];
+    for (let n = 0; n < px.length; n += 4) {
+      const light = (px[n] + px[n + 1] + px[n + 2]) / 3;
+      const ink = Math.max(0, Math.min(1, (175 - light) / 80));
+      px[n] = px[n + 1] = px[n + 2] = 24;
+      px[n + 3] = Math.round(ink * 255);
+      if (ink > 0.3) {
+        const x = (n / 4) % w, y = Math.floor(n / 4 / w);
+        left = Math.min(left, x); right = Math.max(right, x);
+        top = Math.min(top, y); bottom = Math.max(bottom, y);
+      }
+    }
+    if (right <= left) throw Error("No signature found in that image.");
+    canvas.width = right - left + 9;
+    canvas.height = bottom - top + 9;
+    pen.putImageData(image, 4 - left, 4 - top);
+    return canvas.toDataURL("image/png");
+  }
   function settings(root) {
     root.innerHTML = `<section class="card ir-settings"><h2>Investor experience</h2><p>Choose a cover and welcome message for this room.</p><form id="welcome"><div class="wd-preview" style="--photo:url(${photo(current)})">${safe(current.name)}</div><div class="wd-covers">${covers.map((c) => `<label title="${c}"><input type="radio" name="cover" value="${c}" aria-label="${c}" ${(current.cover || "hero") === c ? "checked" : ""}><img alt="" src="/brand/${c}.webp"></label>`).join("")}</div><label>Welcome message<textarea maxlength="220" rows="4" placeholder="Welcome to your data room.">${safe(current.welcome)}</textarea></label><button class="btn primary">Save changes</button></form></section><section class="card ir-settings"><h2>Room access</h2><p>Invitation only · Email verification · Two-hour sessions</p>${button("investors", "Manage access", "users")}</section><section class="card ir-settings"><h2>Workspace</h2><p>IRG Data &amp; Power · ${external ? "Invitation only" : "Private staging"}</p><a class="btn" href="https://github.com/kavins06/irg-deal-room" target="_blank" rel="noopener">Source code (AGPL) ${icon("external-link", 15)}</a></section>`;
     root.className = "wd-settings";
@@ -943,7 +976,7 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
       room = current.id;
     root.insertAdjacentHTML(
       "beforeend",
-      `<section class="card ir-settings" style="grid-column:1/-1"><h2>Investor nondisclosure agreement</h2><p>${nda ? "Version " + nda.revision + " · Published " + date(nda.published) : "Pending publication. Investors cannot open documents."} · All rooms in this workspace</p>
+      `<section class="card ir-settings" style="grid-column:1/-1"><h2>Investor nondisclosure agreement</h2><p>${nda ? "Version " + nda.revision + " · Published " + date(nda.published) : "Pending publication. Investors cannot open documents."}${nda?.signatory ? " · Signed for IRG by " + safe(nda.signatory) + ", " + safe(nda.signatory_title) : ""}<br>Investors sign it once for each deal room, before its documents open.</p>
     ${nda ? `<details><summary>View current terms</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">${safe(nda.terms)}</p></details>` : ""}
     ${external && superAdmin ? '<button class="btn" id="nda-edit">Publish a new version</button>' : ""}</section>`,
     );
@@ -952,9 +985,13 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
       $("#nda-edit").onclick = () => {
         dialog(
           "Publish investor NDA",
-          `<form id="ir-form"><p>All investors in this workspace, including those already signed in, must accept the new version before continuing.</p>
+          `<form id="ir-form"><p>Every investor signs the new version once for each deal room, including rooms they already signed for. These fields are filled in for each signature: {{deal}}, {{date}}, {{recipient}}, {{address}} and {{email}}.</p>
       <label>Approved text<textarea name="terms" maxlength="60000" rows="13" required>${safe(nda?.terms)}</textarea></label>
-      <label class="im-scope"><input type="checkbox" name="confirmed" required>I confirm these terms are approved for every room in this workspace.</label>
+      <label>Signs for IRG: name<input name="signatory" maxlength="120" required value="${safe(nda?.signatory)}"></label>
+      <label>Signs for IRG: title<input name="signatoryTitle" maxlength="120" required value="${safe(nda?.signatory_title)}"></label>
+      <label>Signs for IRG: signature image<input name="picture" type="file" accept="image/png,image/jpeg"><small>${nda?.signatory_image ? "Leave empty to keep the current image while the name stays the same." : "Without an image, the name is written in italics."}</small></label>
+      ${nda?.signatory_image ? `<img alt="Current signature" src="${safe(nda.signatory_image)}" style="height:52px;max-width:100%;object-fit:contain;object-position:left">` : ""}
+      <label class="im-scope"><input type="checkbox" name="confirmed" required>I confirm these terms are approved for every room, and that this person authorizes their signature on every NDA an investor signs.</label>
       <button class="btn primary">Publish version ${(nda?.revision || 0) + 1}</button></form>`,
         );
         submit(async () => {
@@ -963,6 +1000,9 @@ export function adminClient(library, insights, reviewRoom, templates, pdfTools) 
             room,
             previous: nda?.revision || 0,
             terms: fields.terms.value,
+            signatory: fields.signatory.value,
+            signatoryTitle: fields.signatoryTitle.value,
+            signatoryImage: fields.picture.files[0] ? await inkOnly(fields.picture.files[0]) : undefined,
             confirmed: fields.confirmed.checked,
           });
           toast("Updated NDA for all workspace rooms.");

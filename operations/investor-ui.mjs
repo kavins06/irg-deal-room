@@ -6,20 +6,21 @@ export function investorClient() {
   const esc = (x) =>
     String(x ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
   const endpoint = "/investor";
-  let ticket = location.hash.slice(1),
+  let ticket = /^#[a-f0-9]{64}$/.test(location.hash) ? location.hash.slice(1) : "",
+    room = "",
     cooldown,
     leaveViewer,
     expiry,
     access,
     opening = false,
     library;
-  history.replaceState(null, "", endpoint);
+  if (ticket) history.replaceState(null, "", endpoint);
   root.className = "iv";
   async function api(action, params = {}, keepalive = false) {
     const r = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, ...params }),
+      body: JSON.stringify({ action, room, ...params }),
       keepalive,
     });
     const result = await r.json();
@@ -36,7 +37,7 @@ export function investorClient() {
   const control = (id, name, label) =>
     `<button type="button" id="${id}" class="iv-icon" aria-label="${label}" title="${label}">${i(name)}</button>`;
   function layout(content) {
-    root.innerHTML = `<header class="iv-top"><div class="iv-wrap"><div class="iv-title">${logo()}<span>Investor Relations</span></div>
+    root.innerHTML = `<header class="iv-top"><div class="iv-wrap"><div class="iv-title">${access ? `<a href="#" title="Your deal rooms">${logo()}</a>` : logo()}<span>Investor Relations</span></div>
       <div class="iv-row">${access ? `<span class="iv-email">${esc(access.email)}</span>` : ""}${access ? `<button id="logout" title="Sign out" aria-label="Sign out">${i("log-out", 16)}<span>Sign out</span></button>` : ""}</div></div></header>
       ${content}<div id="status" role="status"></div>`;
     if (access)
@@ -48,6 +49,7 @@ export function investorClient() {
             return notice("Could not sign out. Please retry.");
         }
         ticket = "";
+        history.replaceState(null, "", endpoint);
         login("Signed out");
       };
   }
@@ -61,22 +63,29 @@ export function investorClient() {
       <section class="iv-gate">
       <div id="step"></div><footer>IRG records visits, pages viewed, downloads and estimated reading time. The room administrator can review this activity.</footer>
       </section></main>`);
-    const valid = /^[a-f0-9]{64}$/.test(ticket);
+    const invited = Boolean(ticket);
+    let email = "";
     $("step").innerHTML =
-      `<h1>${title || (valid ? "Verify your email" : "Invitation required")}</h1>
-      <p>${valid ? "We’ll send a one-time code to the email address on your invitation." : "To access the data room, open the link in your invitation from IRG Data &amp; Power."}</p>
-      ${valid ? `<button class="iv-primary" id="send">Send verification code</button>` : ""}`;
-    async function send() {
+      `<h1>${title || "Sign in"}</h1>
+      <p>${invited ? "We’ll send a one-time code to the email address on your invitation." : "Enter the email address your deal rooms were shared with. We’ll send you a one-time code."}</p>
+      <form id="start">${invited ? "" : `<label for="email">Email</label><input id="email" class="iv-field" type="email" autocomplete="email" maxlength="254" required>`}
+      <button class="iv-primary" id="send">Send code</button></form>
+      ${invited ? '<button class="iv-resend" id="other">Use another email</button>' : '<a class="iv-resend" href="/login">IRG team sign-in</a>'}`;
+    const who = () => (invited ? { ticket } : { email });
+    async function send(e) {
+      e?.preventDefault();
       const button = $("send");
+      if (!invited && $("email")) email = $("email").value.trim();
       button.disabled = true;
       notice("");
       try {
-        await api("code", { ticket });
+        await api("code", who());
         $("step").innerHTML =
-          `<h1>Enter verification code</h1><p>We sent an eight-digit code to your email address. It expires in 10 minutes.</p>
-          <form id="verify"><label for="code">Verification code</label><input id="code" autocomplete="one-time-code" inputmode="numeric" maxlength="8" pattern="[0-9]{8}"  required>
-          <button class="iv-primary" id="submit">Continue to agreement</button></form>
-          <button class="iv-resend" id="send" disabled>Resend code in 60s</button>`;
+          `<h1>Enter your code</h1><p>${invited ? "We sent an eight-digit code to the email address on your invitation." : `If deal rooms are shared with <b>${esc(email)}</b>, an eight-digit code is on its way.`} It expires in 10 minutes.</p>
+          <form id="verify"><label for="code">Code</label><input id="code" autocomplete="one-time-code" inputmode="numeric" maxlength="8" pattern="[0-9]{8}"  required>
+          <button class="iv-primary" id="submit">Continue</button></form>
+          <button class="iv-resend" id="send" disabled>Resend code in 60s</button><button class="iv-resend" id="other">Use another email</button>`;
+        $("other").onclick = restart;
         $("code").addEventListener("paste", (e) => {
           const digits = e.clipboardData
             ?.getData("text")
@@ -106,8 +115,9 @@ export function investorClient() {
           $("submit").disabled = true;
           notice("");
           try {
-            await api("verify", { ticket, code: $("code").value });
-            await list();
+            await api("verify", { ...who(), code: $("code").value });
+            ticket = "";
+            await route();
           } catch (e) {
             notice(e.message);
             if ($("code")) {
@@ -121,89 +131,197 @@ export function investorClient() {
         notice(e.message);
       }
     }
-    if (valid) $("send").onclick = send;
+    const restart = () => {
+      ticket = "";
+      login();
+      $("email").focus();
+    };
+    $("start").onsubmit = send;
+    if ($("other")) $("other").onclick = restart;
+  }
+  function timer(end) {
+    clearTimeout(expiry);
+    clearInterval(cooldown);
+    expiry = setTimeout(
+      () => login("Sign in again"),
+      Math.max(0, Math.min(7200000, new Date(end) - Date.now())),
+    );
+  }
+  // The address keeps the open room, so reload and the back button work.
+  async function route() {
+    leaveViewer?.(false);
+    library?.abort();
+    room = /^#room\/([\w-]+)$/.exec(location.hash)?.[1] || "";
+    try {
+      await (room ? list() : rooms());
+      window.scrollTo(0, 0);
+    } catch (e) {
+      if (e.status !== 403) {
+        if (!root.innerHTML) login();
+        return notice("Could not load this page. Reload to try again.");
+      }
+      // The room was closed to this investor, or the session ended. The room list tells which.
+      if (!room) return login();
+      room = "";
+      history.replaceState(null, "", endpoint);
+      await rooms().then(() => notice("That room is no longer shared with you."), () => login("Sign in again"));
+    }
+  }
+  const day = (value) =>
+    new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  async function rooms() {
+    const data = await api("rooms");
+    access = data;
+    timer(data.expires);
+    layout(`<main class="iv-wrap iv-lobby"><h1>Your deal rooms</h1>
+      ${data.rooms.length ? `<p>Each deal has its own nondisclosure agreement. You sign it once, the first time you open the room.</p>
+      <div class="iv-rooms">${data.rooms
+        .map(
+          (r) => `<a class="iv-roomcard" href="#room/${esc(r.id)}"><img src="/brand/${esc(r.cover)}.webp" alt=""><div><h2>${esc(r.name)}</h2>
+          <span class="iv-state${r.signed ? " signed" : ""}">${i(r.signed ? "file-text" : "lock", 15)} ${r.signed ? "NDA signed" : "NDA required"}</span>
+          <small>${r.downloads ? "View and download" : "View only"} · Until ${day(r.expires)}</small></div></a>`,
+        )
+        .join("")}</div>` : `<div class="iv-empty">${i("folder-open", 32)}<h3>No deal rooms right now</h3><p>Nothing is currently shared with ${esc(data.email)}. Please contact the person who invited you.</p></div>`}
+      </main>`);
   }
   const download = (f) =>
     access.downloads
-      ? `<a class="iv-icon" title="Download original" aria-label="Download ${esc(f.name)}" href="/investor?action=download&amp;doc=${encodeURIComponent(f.id)}">${i("download")}</a>`
+      ? `<a class="iv-icon" title="Download original" aria-label="Download ${esc(f.name)}" href="/investor?action=download&amp;room=${encodeURIComponent(room)}&amp;doc=${encodeURIComponent(f.id)}">${i("download")}</a>`
       : "";
 
   async function agreement() {
     leaveViewer?.(false);
     library?.abort();
-    clearTimeout(expiry);
-    clearInterval(cooldown);
-    access = null;
-    layout(
-      '<main class="iv-wrap iv-entry" role="status">Checking access…</main>',
-    );
     const data = await api("agreement");
-    if (data.accepted) return list();
+    if (data.signed) return list();
     access = data;
-    expiry = setTimeout(
-      () => {
-        ticket = "";
-        login("Access expired");
-      },
-      Math.max(0, Math.min(7200000, new Date(data.expires) - Date.now())),
-    );
-    if (!data.terms || !data.version) {
+    timer(data.expires);
+    if (!data.terms) {
       layout(
-        `<main class="iv-wrap iv-entry"><section class="iv-gate"><h1>Access pending</h1><p>Your email is verified. The room administrator has not published the nondisclosure agreement yet. Please contact the person who invited you before reopening your invitation.</p><button class="iv-primary" id="iv-exit">Sign out</button></section></main>`,
+        `<main class="iv-wrap iv-entry"><section class="iv-gate"><h1>Almost ready</h1><p>The nondisclosure agreement for ${esc(data.name)} has not been published yet. Please contact the person who invited you.</p><a class="iv-primary" href="#">Back to your deal rooms</a></section></main>`,
       );
-      $("iv-exit").onclick = () => $("logout").click();
       return;
     }
+    const known = { deal: data.name, date: data.date, email: data.email };
+    const blank = { recipient: "your name or organization", address: "your address" };
+    const fill = (text) =>
+      esc(text).replace(/\{\{(\w+)\}\}/g, (_, k) => `<mark data-fill="${k}">${esc(known[k] ?? blank[k])}</mark>`);
     layout(`<main class="iv-wrap nda">
-      <div class="nda-head"><div><small>Verified email &nbsp; ${esc(data.email)}</small><h1>Nondisclosure agreement</h1></div><button id="nda-print">Print or save PDF</button></div>
-      <article aria-label="Agreement terms"><div class="nda-meta">Version ${data.revision}</div>${data.terms
+      <a class="iv-back" href="#">${i("arrow-left", 16)} Your deal rooms</a>
+      <div class="nda-head"><div><h1>Sign the NDA for ${esc(data.name)}</h1><p>Read the agreement, add your details and sign. The documents open right after.</p></div><button id="nda-print">Print</button></div>
+      <div class="nda-cols"><article aria-label="Agreement terms" tabindex="0"><h2>Nondisclosure Agreement</h2>${data.terms
         .split(/\n{2,}/)
         .map((t) =>
           /^\d+\. [^\n]{1,95}$/.test(t)
-            ? `<h2>${esc(t)}</h2>`
-            : `<p>${esc(t)}</p>`,
+            ? `<h3>${fill(t)}</h3>`
+            : `<p>${fill(t)}</p>`,
         )
-        .join("")}</article>
-      <form id="nda-sign"><div class="nda-fields"><label>Full legal name<input name="signer" autocomplete="name" maxlength="160" required></label><label>Organization, if applicable<input name="organization" autocomplete="organization" maxlength="200"></label></div>
-      <label class="nda-agree"><input type="checkbox" name="agree" required><span>I have read and agree to this agreement. I am accepting for myself or am authorized to accept for the organization named above.</span></label>
-      <div class="nda-actions"><button type="button" id="nda-decline">Decline and sign out</button><button class="iv-primary" id="nda-submit" disabled>Agree and enter</button></div></form></main>`);
-    window.scrollTo(0, 0);
+        .join("")}${data.signatory ? `<h3>Signed for IRG Data, LLC</h3><p>${esc(data.signatory)}, ${esc(data.signatoryTitle)}. Added automatically when you sign.</p>` : ""}</article>
+      <form id="nda-sign">
+        <label>Full legal name<input name="signer" autocomplete="name" maxlength="120" required></label>
+        <label>Organization <small>Leave empty if you sign for yourself</small><input name="organization" autocomplete="organization" maxlength="160"></label>
+        <label>Title <small>Required when signing for an organization</small><input name="title" autocomplete="organization-title" maxlength="120"></label>
+        ${data.terms.includes("{{address}}") ? '<label>Address<input name="address" autocomplete="street-address" maxlength="240" required></label>' : ""}
+        <div class="nda-pad"><div class="nda-pad-head"><b id="nda-pad-label">Signature</b><div role="group" aria-label="How to sign"><button type="button" data-mode="type" aria-pressed="true">Type</button><button type="button" data-mode="draw" aria-pressed="false">Draw</button></div></div>
+        <canvas width="640" height="180" role="img" aria-labelledby="nda-pad-label"></canvas><small id="nda-hint">Your name appears here as your signature.</small></div>
+        <label class="nda-agree"><input type="checkbox" name="agree" required><span>I have read this agreement and agree to sign it and receive its records electronically. I am signing for myself or am authorized to sign for the organization above.</span></label>
+        <button class="iv-primary" id="nda-submit" disabled>Sign and open documents</button>
+        <small>We record your verified email, IP address and the time of signing. Sealed with <a href="https://github.com/OpenSignLabs/OpenSign" target="_blank" rel="noopener">OpenSign</a>.</small>
+      </form></div></main>`);
     $("nda-print").onclick = () => window.print();
-    $("nda-decline").onclick = () => $("logout").click();
     const form = $("nda-sign"),
-      submit = $("nda-submit");
-    const update = () =>
-      (submit.disabled =
-        !form.elements.signer.value.trim() || !form.elements.agree.checked);
+      submit = $("nda-submit"),
+      el = form.elements,
+      pad = form.querySelector("canvas"),
+      pen = pad.getContext("2d");
+    let mode = "type",
+      inked = false,
+      busy = false,
+      at = null;
+    const value = (name) => el[name]?.value.trim() || "";
+    const clear = () => {
+      pen.clearRect(0, 0, pad.width, pad.height);
+      inked = false;
+    };
+    const update = () => {
+      for (const node of root.querySelectorAll("[data-fill]")) {
+        const k = node.dataset.fill;
+        if (k in blank)
+          node.textContent = (k === "recipient" ? value("organization") || value("signer") : value(k)) || blank[k];
+      }
+      el.title.required = Boolean(value("organization"));
+      if (mode === "type") {
+        clear();
+        const name = value("signer");
+        let size = 76;
+        const face = () => (pen.font = `italic ${size}px "Snell Roundhand","Segoe Script","Brush Script MT",cursive`);
+        face();
+        while (size > 20 && pen.measureText(name).width > pad.width - 48) size -= 4, face();
+        pen.fillStyle = "#181d26";
+        pen.textBaseline = "middle";
+        pen.fillText(name, 24, pad.height / 2);
+        inked = Boolean(name);
+      }
+      submit.disabled = busy || !inked || !form.checkValidity();
+    };
+    const place = (e) => {
+      const box = pad.getBoundingClientRect();
+      return [((e.clientX - box.left) * pad.width) / box.width, ((e.clientY - box.top) * pad.height) / box.height];
+    };
+    pad.onpointerdown = (e) => {
+      if (mode !== "draw" || busy) return;
+      pad.setPointerCapture(e.pointerId);
+      at = place(e);
+    };
+    pad.onpointermove = (e) => {
+      if (!at) return;
+      const to = place(e);
+      Object.assign(pen, { lineWidth: 4, lineCap: "round", strokeStyle: "#181d26" });
+      pen.beginPath();
+      pen.moveTo(...at);
+      pen.lineTo(...to);
+      pen.stroke();
+      at = to;
+      inked = true;
+    };
+    pad.onpointerup = pad.onpointercancel = () => {
+      at = null;
+      update();
+    };
+    for (const button of form.querySelectorAll("[data-mode]"))
+      button.onclick = () => {
+        mode = button.dataset.mode;
+        for (const b of form.querySelectorAll("[data-mode]")) b.setAttribute("aria-pressed", b === button);
+        pad.classList.toggle("drawing", mode === "draw");
+        $("nda-hint").textContent = mode === "draw" ? "Draw with your mouse or finger. Press Draw again to start over." : "Your name appears here as your signature.";
+        clear();
+        update();
+      };
     form.oninput = update;
     form.onsubmit = async (e) => {
       e.preventDefault();
       if (submit.disabled) return;
-      const { version, verification, digest } = data;
-      const { signer, organization, agree } = form.elements;
-      submit.disabled = true;
+      busy = submit.disabled = true;
+      submit.textContent = "Signing. This can take up to 30 seconds";
+      notice("");
+      const { version, digest, date, viewed } = data;
       try {
-        await api("acceptNda", {
-          version,
-          verification,
-          digest,
-          signer: signer.value.trim(),
-          organization: organization.value.trim(),
-          agree: agree.checked,
+        await api("sign", {
+          version, digest, date, viewed,
+          signer: value("signer"), title: value("title"), organization: value("organization"), address: value("address"),
+          agree: el.agree.checked,
+          signature: pad.toDataURL("image/png"),
         });
-        if (form.isConnected) {
-          await list();
-          window.scrollTo(0, 0);
-        }
+        if (form.isConnected) await route();
       } catch (err) {
-        if (err.status === 403) {
-          login("Access ended");
-          return;
-        }
+        if (!form.isConnected) return;
+        if (err.status === 403) return route();
         if (err.status === 409) {
-          await list().catch(() => login("Sign in again"));
-          return;
+          await route();
+          return notice(err.message);
         }
+        busy = false;
+        submit.textContent = "Sign and open documents";
         update();
         notice(err.message);
       }
@@ -218,18 +336,10 @@ export function investorClient() {
       if (err.status === 428) return agreement();
       throw err;
     }
-    clearTimeout(expiry);
-    clearInterval(cooldown);
     access = result;
+    timer(access.session);
     const { name, expires, downloads, files } = access;
     const end = new Date(expires);
-    expiry = setTimeout(
-      () => {
-        ticket = "";
-        login("Access expired");
-      },
-      Math.min(7200000, end - Date.now()),
-    );
     const cover = ["hero", "campus", "substation", "frame6b", "hall", "plant"].includes(
       access.cover,
     )
@@ -278,10 +388,12 @@ export function investorClient() {
       )
       .join("");
     layout(`<main class="iv-wrap iv-room">
+      <a class="iv-back" href="#">${i("arrow-left", 16)} Your deal rooms</a>
       <section class="iv-mandate">
         <div><h1>${esc(name)}</h1>${access.welcome ? "<p>" + esc(access.welcome) + "</p>" : ""}
         <dl><div><dt>Access</dt><dd>${downloads ? "View and download" : "View only"}</dd></div>
-        <div><dt>Expires</dt><dd><time datetime="${end.toISOString()}">${esc(end.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }))}</time></dd></div></dl></div>
+        <div><dt>Expires</dt><dd><time datetime="${end.toISOString()}">${esc(end.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }))}</time></dd></div>
+        <div><dt>NDA signed ${day(access.signed)}</dt><dd><a href="/investor?action=nda&amp;room=${encodeURIComponent(room)}">Your copy</a> · <a href="/investor?action=nda&amp;part=certificate&amp;room=${encodeURIComponent(room)}">Certificate</a></dd></div></dl></div>
         ${cover === "frame6b" ? '<div class="iv-rotor"><img src="/brand/frame6b.webp" alt="GE Frame 6B gas turbine rotor on a balancing stand"></div>' : `<img src="/brand/${cover}.webp" alt="">`}
       </section>
       <section class="iv-catalog">
@@ -392,9 +504,7 @@ export function investorClient() {
         const view = await api("view", { doc: f.id });
         if (button.isConnected) viewer(f, view, button);
       } catch (err) {
-        if (err.status === 428)
-          return list().catch(() => login("Sign in again"));
-        if (err.status === 403) login("Access ended");
+        if ([403, 428].includes(err.status)) return route();
         notice(err.message);
       } finally {
         button.disabled = false;
@@ -410,12 +520,12 @@ export function investorClient() {
     const sheet = (p) =>
       endpoint +
       "?" +
-      new URLSearchParams({ action: "page", doc: file.id, event, page: p });
+      new URLSearchParams({ action: "page", room, doc: file.id, event, page: p });
     if (file.kind === "mp4") {
       const url =
         endpoint +
         "?" +
-        new URLSearchParams({ action: "stream", doc: file.id, event });
+        new URLSearchParams({ action: "stream", room, doc: file.id, event });
       modal.innerHTML = `<div class="iv-toolbar"><div class="iv-row">${control("close", "arrow-left", "Back to documents")}<b>${esc(file.name)}</b></div>${download(file)}</div><div style="position:relative;min-height:0;flex:1;background:#101010">
         <video style="position:absolute;inset:0;width:100%;height:100%" controls playsinline preload="metadata" ${access.downloads ? "" : 'controlslist="nodownload" disablepictureinpicture'} src="${esc(url)}"></video>
         <span aria-hidden="true" style="position:absolute;top:6%;right:4%;max-width:92%;overflow-wrap:anywhere;pointer-events:none;background:#0007;color:#fffc;padding:4px 8px;font-size:12px">${esc(access.email)}</span>
@@ -633,12 +743,7 @@ export function investorClient() {
         return;
       latest = Date.now();
       api("ping", { doc: file.id, event, page: active }, final).catch((err) => {
-        if (!signal.signal.aborted && err.status === 428)
-          return agreement().catch(() => login("Sign in again"));
-        if (!signal.signal.aborted && err.status === 403) {
-          login("Access ended");
-          notice("Reopen your invitation to request a new code.");
-        }
+        if (!signal.signal.aborted && [403, 428].includes(err.status)) route();
       });
     }
     const timer = setInterval(() => {
@@ -890,13 +995,9 @@ export function investorClient() {
   window.addEventListener("pageshow", (e) => {
     if (e.persisted) location.reload();
   });
+  window.addEventListener("hashchange", () => access && route());
   if (ticket) login();
-  else
-    list().catch((e) => {
-      login();
-      if (e.status !== 403)
-        notice("Could not load the room. Reload to try again.");
-    });
+  else route();
 }
 
 export const investorCSS = `
@@ -1028,23 +1129,48 @@ body:has(.iv dialog[open]){overflow:hidden}
 .iv button.iv-jump{width:100%;justify-content:start;gap:10px;padding:12px}
 .iv-jump svg:last-child{margin-left:auto}
 
+/* Room list */
+.iv-lobby{padding:56px 0 72px}
+.iv-lobby h1{font-size:clamp(30px,4vw,40px)}
+.iv-lobby>p{font-size:16px;margin:12px 0 32px}
+.iv-rooms{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:24px}
+.iv .iv-roomcard{display:block;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.iv .iv-roomcard:hover{border-color:var(--field)}
+.iv-roomcard img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+.iv-roomcard>div{padding:20px}
+.iv-roomcard h2{font-size:20px;font-weight:500;overflow-wrap:anywhere;margin-bottom:12px}
+.iv-roomcard small{margin-top:8px;font-weight:400}
+.iv-state{display:flex;align-items:center;gap:6px;font-size:14px}
+.iv-state.signed{color:var(--accent)}
+.iv .iv-back{padding:6px 10px;margin:0 0 14px -10px;color:var(--muted)}
+.iv .iv-field{display:block;width:100%;height:48px;padding:0 14px;border:1px solid var(--field);border-radius:6px;font-size:16px;margin:8px 0 16px}
+.iv-mandate dd a{color:#fff;text-decoration:underline!important;text-underline-offset:3px}
+.iv .iv-mandate dd a:hover{background:none}
+
 /* Agreement */
-.iv .nda{max-width:760px;padding:48px 0 72px}
-.nda-head,.nda-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
-.nda-head>div{min-width:0}
-.nda-head small{overflow-wrap:anywhere}
-.nda-head h1{font-size:clamp(30px,4vw,40px);margin:8px 0}
+.iv .nda{padding:28px 0 72px}
+.nda-head{display:flex;align-items:start;justify-content:space-between;gap:16px;margin-bottom:28px}
+.nda-head h1{font-size:clamp(26px,3vw,36px);overflow-wrap:anywhere}
+.nda-head p{font-size:16px;margin-top:8px}
 .iv .nda-head button{border:1px solid var(--line);border-radius:12px;min-height:40px;padding:0 16px}
-.nda article{border-block:1px solid var(--line);padding:24px 0;margin:20px 0 28px;overflow-wrap:anywhere}
-.nda .nda-meta{color:var(--muted);font-size:13px}
-.iv .nda article p{white-space:pre-wrap;font-size:16px;line-height:1.7;margin:12px 0;color:#333840}
-.iv .nda article h2{font-size:18px;margin:28px 0 8px}
-.nda-fields{display:grid;grid-template-columns:1fr 1fr;gap:20px;font-weight:500}
-.iv .nda-fields input{display:block;width:100%;height:48px;padding:0 14px;border:1px solid var(--field);border-radius:6px;margin-top:6px;font-size:16px;font-weight:400}
-.nda-agree{display:flex;gap:10px;margin:24px 0;line-height:1.6}
+.nda-cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:32px;align-items:start}
+.nda article{border:1px solid var(--line);border-radius:12px;padding:32px 40px;max-height:calc(100dvh - 48px);overflow:auto;overflow-wrap:anywhere}
+.nda article h2{font-size:22px;font-weight:500}
+.iv .nda article p{white-space:pre-wrap;font-size:15px;line-height:1.7;margin:12px 0;color:#333840}
+.nda article h3{font-size:16px;font-weight:600;margin:26px 0 8px}
+.nda mark{background:var(--soft);color:inherit;border-radius:3px;padding:0 3px}
+#nda-sign{display:grid;gap:16px;position:sticky;top:24px}
+.nda form label{font-weight:500}
+.nda form label small{font-weight:400}
+.iv .nda form>label:not(.nda-agree) input{display:block;width:100%;height:46px;padding:0 14px;border:1px solid var(--field);border-radius:6px;margin-top:6px;font-size:16px;font-weight:400}
+.nda-pad-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.nda-pad-head b{font-weight:500}
+.iv .nda-pad-head button{padding:6px 12px}
+.nda-pad canvas{display:block;width:100%;aspect-ratio:640/180;border:1px solid var(--field);border-radius:6px}
+.nda-pad canvas.drawing{touch-action:none;cursor:crosshair}
+.iv .nda .nda-agree{display:flex;gap:10px;line-height:1.5;font-weight:400;font-size:14px}
 .nda-agree input{width:18px;height:18px;flex:none;margin:2px 0;accent-color:var(--accent)}
-.iv .nda-actions .iv-primary{width:auto}
-.iv #nda-decline{color:var(--muted);padding:12px}
+.iv #nda-sign small a{display:inline;color:var(--accent)}
 
 @media(max-width:930px){
 .iv-catalog{grid-template-columns:minmax(0,1fr);gap:20px;margin-top:28px}
@@ -1052,6 +1178,9 @@ body:has(.iv dialog[open]){overflow:hidden}
 .iv #folders label{display:flex;gap:8px;align-items:center;padding:0 12px;border:1px solid var(--field);border-radius:6px}
 .iv #directory{border:0;background:none;flex:1;min-width:0;padding:11px 0}
 .iv-mandate>div:first-child{padding:32px}
+.nda-cols{grid-template-columns:minmax(0,1fr)}
+.nda article{max-height:62dvh;padding:24px}
+#nda-sign{position:static}
 }
 @media(max-width:760px){
 .iv-wrap{width:calc(100% - 32px)}
@@ -1089,16 +1218,12 @@ body:has(.iv dialog[open]){overflow:hidden}
 .iv .iv-footbar{padding:6px 10px max(6px,env(safe-area-inset-bottom));gap:6px;justify-content:space-between}
 .iv-footbar button{padding:9px 6px;gap:5px}
 }
-@media(max-width:600px){
-.iv .nda{padding-top:28px}
-.nda-fields{grid-template-columns:1fr}
-.nda-actions{flex-direction:column-reverse}
-.iv .nda-actions :is(button,.iv-primary){width:100%}
-}
 @media print{
-.iv-top,.nda-head button,#nda-sign{display:none!important}
+.iv-top,.iv-back,.nda-head button,#nda-sign{display:none!important}
 .iv .nda{width:100%;padding:0}
+.nda-cols{display:block}
+.nda article{border:0;padding:0;max-height:none;overflow:visible}
 .iv .nda article p{color:#000}
-.nda article h2{break-after:avoid}
+.nda article h3{break-after:avoid}
 }
 `;

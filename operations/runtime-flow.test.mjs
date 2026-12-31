@@ -41,6 +41,7 @@ const modules = [
   "room-setup",
   "room-access",
   "restricted-routes",
+  "nda",
 ].map((n) => {
   const path = n + ".mjs";
   // Only the internal container port and allowlisted fixture address differ.
@@ -128,6 +129,18 @@ const start = (entry) =>
           durableObjects: { ROOM: { className: "Dealroom", useSQLite: true } },
           outboundService: route,
           r2Buckets: ["FILES", "VAULT"],
+          serviceBindings: {
+            REPLICA: async () => new Response(null, { status: 204 }),
+            // Stands in for the OpenSign container, which sign/check.sh tests on its own.
+            SIGN: async (req) => {
+              if (req.method === "GET") return new Response(null, { status: 204 });
+              const pdf = Buffer.from("%PDF " + (await req.json()).terms);
+              return Response.json({
+                document: "fixture", digest: createHash("sha256").update(pdf).digest("hex"),
+                pdf: pdf.toString("base64"), certificate: Buffer.from("certificate").toString("base64"),
+              });
+            },
+          },
         },
       ],
     }),
@@ -138,6 +151,8 @@ async function call(path, body, expected = 200) {
   const headers = {
     Origin: site,
     Cookie: cookie,
+    "CF-Connecting-IP": "203.0.113.9",
+    "X-IRG-Client": "198.51.100.1",
     "Content-Type":
       body instanceof Uint8Array ? "application/pdf" : "application/json",
   };
@@ -169,29 +184,45 @@ try {
   mf = start("continuity.mjs");
   await call("/login", undefined, 503);
   await call("/view/legacy", undefined, 503);
-  const rescue = await (await call("/investor", { action: "list" })).json();
+  // The earlier click-through acceptance does not open the room. A signature for this deal does.
+  await call("/investor", { action: "list", room: "old" }, 428);
+  await call("/investor", { action: "view", room: "old", doc: "old-doc" }, 428);
+  await call("/investor?action=download&room=old&doc=old-doc", undefined, 428);
+  const lobby = await (await call("/investor", { action: "rooms" })).json();
+  assert.deepEqual(lobby.rooms.map((r) => [r.id, r.signed]), [["old", false]]);
+  const agreement = await (await call("/investor", { action: "agreement", room: "old" })).json();
+  const signed = await (await call("/investor", {
+    action: "sign", room: "old", version: agreement.version, digest: agreement.digest, date: agreement.date, viewed: agreement.viewed,
+    signer: "Synthetic Investor", agree: true,
+    signature: "data:image/png;base64," + Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d4948445200000280000000b4", "hex"), Buffer.alloc(40, 1)]).toString("base64"),
+  })).json();
+  assert.equal(signed.signed, true);
+  assert.match(await (await call("/investor?action=nda&room=old")).text(), /^%PDF fixture/);
+  const { rows: [evidence] } = await db.query("SELECT ip FROM investor.nda_signatures");
+  assert.equal(evidence.ip, "203.0.113.9");
+  const rescue = await (await call("/investor", { action: "list", room: "old" })).json();
   assert.equal(rescue.downloads, false);
   assert.deepEqual(
     rescue.files.map((f) => f.id),
     ["old-doc"],
   );
-  await call("/investor", { action: "download", doc: "old-doc" }, 403);
+  await call("/investor", { action: "download", room: "old", doc: "old-doc" }, 403);
   console.log(
     "PASS closed maintenance and scope-preserving investor-only recovery release",
   );
   await mf.dispose();
   mf = start();
-  const prior = await (await call("/investor", { action: "list" })).json();
+  const prior = await (await call("/investor", { action: "list", room: "old" })).json();
   assert.deepEqual(
     prior.files.map((x) => x.id),
     ["old-doc"],
   );
   assert.equal(prior.downloads, false);
-  await call("/investor", { action: "view", doc: "old-doc" });
-  await call("/investor", { action: "download", doc: "old-doc" }, 403);
+  await call("/investor", { action: "view", room: "old", doc: "old-doc" });
+  await call("/investor", { action: "download", room: "old", doc: "old-doc" }, 403);
   cookie = "";
   console.log(
-    "PASS pre-migration synthetic investor session and NDA retain only the existing document with downloads denied",
+    "PASS signed investor sees only the existing document with downloads denied",
   );
   await call("/view/legacy", undefined, 403);
   await call("/access", undefined, 303);

@@ -95,6 +95,10 @@ reject "" "UPDATE investor.grants SET pdf_scope='[]';" "Investor continuity chec
 echo 'PASS rollback on pending send, open import, altered downloads, NDA terms and PDF scope'
 migrate | sql
 echo "PASS migration, five pinned operators, 16 audited room assignments and investor continuity"
+{ echo 'BEGIN;'; cat share-all.sql deal-nda.sql; echo 'COMMIT;'; } | sql
+sql <<'SQL'
+INSERT INTO investor.sessions(hash,email,expires) SELECT session_hash,email,session_end FROM investor.grants WHERE session_hash IS NOT NULL;
+SQL
 start=$(date +%s)
 export POSTGRES_PRISMA_URL=postgresql://irg_creator@db/postgres POSTGRES_PRISMA_URL_NON_POOLING=postgresql://irg_creator@db/postgres
 export NEXTAUTH_SECRET='isolated-synthetic-session-material-not-for-production'
@@ -135,5 +139,7 @@ then docker logs --tail 10 "$pg" 2>&1 |grep STATEMENT |tail -2; docker logs --ta
 APP_FIXTURE=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$app") DB_FIXTURE=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$pg") node runtime-flow.test.mjs
 [[ $(sql -Atc 'SELECT count(*) FROM "Link"') = 0 ]]
 [[ $(sql -Atc 'SELECT count(*) FROM investor.grants') = 1 ]]
+[[ $(sql -Atc 'SELECT count(*) FROM investor.nda_acceptances') = 1 ]]
+[[ $(sql -Atc 'SELECT count(*) FROM investor.nda_signatures') = 1 ]]
 restore postflight
 echo "PASS creator assignment, no links, grant preserved, synthetic restore, elapsed $(( $(date +%s)-start ))s"

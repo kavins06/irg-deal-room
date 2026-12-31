@@ -177,6 +177,7 @@ export class Dealroom extends DurableObject {
     const headers = new Headers(request.headers);
     headers.delete("X-IRG-Gateway");
     headers.delete("X-IRG-Entry");
+    headers.delete("X-IRG-Client");
     if (url.pathname !== "/api/auth/callback/credentials")
       headers.delete("Authorization");
     if (headers.has("Cookie"))
@@ -216,7 +217,7 @@ export class Dealroom extends DurableObject {
   }
 }
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.hostname !== host || url.protocol !== "https:")
       return new Response(null, { status: 404 });
@@ -251,7 +252,7 @@ export default {
     if (!(await trustedGateway(req, env)))
       return new Response(null, { status: 403 });
     if (url.pathname === "/investor")
-      return servePortal(req, env, null, origin, false);
+      return servePortal(req, env, null, origin, false, ctx);
     if (
       url.pathname === "/access" &&
       url.searchParams.get("action") === "ingest"
@@ -268,7 +269,7 @@ export default {
       return loginRequest(req, room, origin);
     }
     if (req.method === "GET" && url.pathname === "/")
-      return Response.redirect(origin + "/access", 302);
+      return Response.redirect(origin + "/investor", 302);
     if (
       !["GET", "HEAD"].includes(req.method) &&
       req.headers.get("Origin") !== origin
