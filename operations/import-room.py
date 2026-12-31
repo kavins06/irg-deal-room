@@ -29,6 +29,9 @@ def render(args):
     x,base=args
     sha=x['sha']
     src=base/x['local']
+    if x.get('preview'):
+        src=base/x['preview']
+        if src.resolve().parent!=base or src.suffix not in ('.png','.jpg'):raise ValueError('Invalid preview')
     ext=src.suffix[1:].lower()
     cache=base/(sha+'.preview')
     if cache.exists():return json.loads(cache.read_text())

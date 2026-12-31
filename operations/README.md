@@ -280,7 +280,9 @@ The utility prompts for the room key. Never put credentials in arguments.
 For connector exports use --snapshot /private/export instead. Supply one
 numbered JSON file per source, with idx, id, name, relative, path_display,
 size, content_hash and local. The matching local file must be named
-<number>.<extension>. Keep snapshots in dedicated, owner-only directories.
+<number>.<extension>. Interactive maps and GIS files (html, kml, geojson)
+also need a preview field naming a local PNG or JPEG in the snapshot. Viewers
+see that image, and the file itself is only ever a download. Keep snapshots in dedicated, owner-only directories.
 The optional --profile frame6b groups the Oman shared records and flags
 the prior GT1 offer, unverified photos/videos, register and signed acceptance.
 Remove temporary exports after reconciling both buckets and the catalog.

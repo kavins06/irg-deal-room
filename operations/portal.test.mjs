@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 import {restrictedRoute} from "./restricted-routes.mjs";
-import { ingest } from "./imports.mjs";
+import { ingest, sourceResponse } from "./imports.mjs";
 import { administrators, hash, query, servePortal } from "./portal.mjs";
 
 const { Client } = createRequire(import.meta.url)("pg");
@@ -603,6 +603,19 @@ create table "DataroomFolder"(id text,path text,"dataroomId" text); create table
     sources: [{ path: "Tour.mp4", id: "Video", hash: sha }],
     packs: [{ hash: sha, sizes: [4] }],
   });
+  // Web pages and GIS files are accepted, and only ever leave as attachments.
+  const typed = (name, kind) => ({
+    source: "Map", name, folder: "Video", sha, size: 4, kind,
+    sources: [{ path: name, id: "Map", hash: sha }], packs: [{ hash: sha, sizes: [4] }],
+  });
+  await ingestTest(typed("Map.svg", "svg"), 400);
+  await ingestTest(typed("Map.html", "html"));
+  await seed("DELETE FROM investor.assets WHERE source_id='Map'");
+  const page = { room: "a", sha, name: "Map.html", kind: "html", pages: 1, packs: [] };
+  const mapFile = await sourceResponse(new Request(origin), env, page, "download");
+  assert.equal(mapFile.headers.get("Content-Type"), "application/octet-stream");
+  assert.match(mapFile.headers.get("Content-Disposition"), /^attachment;/);
+  await assert.rejects(sourceResponse(new Request(origin), env, page, "stream"), (r) => r.status === 403);
   await ingestTest({ seal: 4 });
   await ingestTest({ seal: 3 }, 403);
   const assets = (await admin("report", { room: "a" })).imports;
