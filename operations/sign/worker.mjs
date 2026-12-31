@@ -22,5 +22,17 @@ export class Signer extends DurableObject {
   }
 }
 export default {
-  fetch: (req, env) => env.SIGNER.get(env.SIGNER.idFromName("signer")).fetch(req),
+  async fetch(req, env) {
+    const body = req.method === "POST" ? await req.text() : undefined;
+    // Cloudflare can have no free instance for a moment. Signing twice is harmless: only the caller stores a result.
+    for (const end = Date.now() + 60000; ; ) {
+      try {
+        return await env.SIGNER.get(env.SIGNER.idFromName("signer")).fetch("https://sign.invalid/", { method: req.method, body });
+      } catch (e) {
+        console.error(e.message);
+        if (Date.now() > end) return new Response(null, { status: 503 });
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+  },
 };

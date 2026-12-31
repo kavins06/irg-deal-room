@@ -6,7 +6,7 @@
   "compatibility_date": "2026-01-01",
   "workers_dev": false,
   "preview_urls": false,
-  "containers": [{ "class_name": "Signer", "image": "./Dockerfile", "instance_type": "standard-1", "max_instances": 1 }],
+  "containers": [{ "class_name": "Signer", "image": "./Dockerfile", "instance_type": "standard-2", "max_instances": 1 }],
   "durable_objects": { "bindings": [{ "name": "SIGNER", "class_name": "Signer" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Signer"] }],
   "observability": { "enabled": true }
